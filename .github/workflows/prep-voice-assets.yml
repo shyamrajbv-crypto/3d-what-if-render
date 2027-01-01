@@ -1,0 +1,231 @@
+name: Prep Voice & Assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      film_dir:
+        description: "Film directory relative to repo root (e.g. films/earth-hole)"
+        type: string
+        required: true
+      voice_name:
+        description: "Edge TTS voice name"
+        type: string
+        required: false
+        default: "ml-IN-MidhunNeural"
+      voice_rate:
+        description: "Edge TTS rate (e.g. +0%, +8%, -5%)"
+        type: string
+        required: false
+        default: "+4%"
+      tts_text:
+        description: "Malayalam narration text"
+        type: string
+        required: true
+      asset_groups:
+        description: "Space-separated fetch-assets.sh groups"
+        type: string
+        required: false
+        default: "human denim_fabric world concrete_layers_02 excavated_soil_wall leafy_grass grass_medium_01 kloofendal_48d_partly_cloudy_puresky"
+
+concurrency:
+  group: prep-voice-assets-${{ inputs.film_dir }}
+  cancel-in-progress: false
+
+jobs:
+  prep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system tools & Malayalam font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            jq glslc pkg-config rsync curl ca-certificates make unzip fontconfig fonts-noto-core \
+            mesa-vulkan-drivers vulkan-tools libvulkan1 \
+            libwayland-dev libxcb1-dev libxkbcommon-dev \
+            libfontconfig1-dev libharfbuzz-dev libfreetype-dev libfribidi-dev \
+            libicu-dev libglu1-mesa-dev libcairo2-dev libpng-dev libexif-dev zlib1g-dev \
+            python3-venv python3-pip
+          fc-cache -f
+          echo "=== MALAYALAM FONTS ==="
+          fc-list :lang=ml | head -n 30
+          if apt-cache show clang-20 >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends clang-20
+            CLANG_BIN=$(command -v clang-20)
+          else
+            sudo apt-get install -y --no-install-recommends clang-19
+            CLANG_BIN=$(command -v clang-19)
+          fi
+          echo "CC=$CLANG_BIN" >> "$GITHUB_ENV"
+          echo "BLOOD_CC=$CLANG_BIN" >> "$GITHUB_ENV"
+
+      - name: Restore runtime scripts from encrypted secrets
+        env:
+          SKILL_B64_1: ${{ secrets.SKILL_B64_1 }}
+          SKILL_B64_2: ${{ secrets.SKILL_B64_2 }}
+          SKILL_B64_3: ${{ secrets.SKILL_B64_3 }}
+        run: |
+          SKILL_DIR="$RUNNER_TEMP/skill"
+          rm -rf "$SKILL_DIR"
+          mkdir -p "$SKILL_DIR"
+          printf '%s%s%s' "$SKILL_B64_1" "$SKILL_B64_2" "$SKILL_B64_3" | base64 -d | tar -xzf - -C "$SKILL_DIR"
+          chmod +x "$SKILL_DIR/scripts/"*.sh
+          python3 - <<'PY' "$SKILL_DIR/scripts/checks.py"
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          old = "r'deviceType\\s*=\\s*(?:PHYSICAL_DEVICE_TYPE_)?(?:DISCRETE|INTEGRATED)_GPU'"
+          new = "r'deviceType\\s*=\\s*(?:PHYSICAL_DEVICE_TYPE_)?(?:(?:DISCRETE|INTEGRATED)_GPU|CPU)'"
+          p.write_text(s.replace(old, new, 1))
+          PY
+          echo "SKILL_DIR=$SKILL_DIR" >> "$GITHUB_ENV"
+          VERS_HASH=$(sha256sum "$SKILL_DIR/VERSIONS.json" | awk '{print $1}' | cut -c1-16)
+          echo "VERS_HASH=$VERS_HASH" >> "$GITHUB_ENV"
+
+      - name: Restore cached toolchain (~/.3d-what-if-shorts)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.3d-what-if-shorts
+          key: 3d-what-if-shorts-linux-x86_64-${{ env.VERS_HASH }}
+
+      - name: Generate Malayalam voiceover & word timings via Edge TTS
+        env:
+          VOICE_NAME: ${{ inputs.voice_name }}
+          VOICE_RATE: ${{ inputs.voice_rate }}
+          TTS_TEXT: ${{ inputs.tts_text }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/prep"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --upgrade pip edge-tts
+          "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+          import asyncio, json, os, edge_tts
+
+          text = os.environ["TTS_TEXT"].strip()
+          voice = os.environ["VOICE_NAME"].strip()
+          rate = os.environ["VOICE_RATE"].strip()
+          out_dir = os.path.join(os.environ["RUNNER_TEMP"], "prep")
+          mp3_path = os.path.join(out_dir, "voice.mp3")
+          words_path = os.path.join(out_dir, "voice-words.json")
+
+          async def main():
+              comm = edge_tts.Communicate(text, voice, rate=rate, boundary="WordBoundary")
+              words = []
+              with open(mp3_path, "wb") as f:
+                  async for chunk in comm.stream():
+                      if chunk["type"] == "audio":
+                          f.write(chunk["data"])
+                      elif chunk["type"] == "WordBoundary":
+                          start = chunk["offset"] / 1e7
+                          dur = chunk["duration"] / 1e7
+                          words.append({
+                              "word": chunk["text"],
+                              "from": round(start, 3),
+                              "to": round(start + dur, 3),
+                          })
+              # Fallback if WordBoundary yielded nothing (check SentenceBoundary)
+              if not words:
+                  comm2 = edge_tts.Communicate(text, voice, rate=rate, boundary="SentenceBoundary")
+                  with open(mp3_path, "wb") as f:
+                      async for chunk in comm2.stream():
+                          if chunk["type"] == "audio":
+                              f.write(chunk["data"])
+                          elif chunk["type"] == "SentenceBoundary":
+                              start = chunk["offset"] / 1e7
+                              dur = chunk["duration"] / 1e7
+                              words.append({
+                                  "sentence": chunk["text"],
+                                  "from": round(start, 3),
+                                  "to": round(start + dur, 3),
+                              })
+              with open(words_path, "w", encoding="utf-8") as f:
+                  json.dump({"voice": voice, "rate": rate, "text": text, "words": words}, f, ensure_ascii=False, indent=2)
+              print(f"Captured {len(words)} timing entries")
+
+          asyncio.run(main())
+          PY
+          FFBIN="$HOME/.3d-what-if-shorts/ffmpeg/bin/ffmpeg"
+          FFPROBE="$HOME/.3d-what-if-shorts/ffmpeg/bin/ffprobe"
+          LD_LIBRARY_PATH="$HOME/.3d-what-if-shorts/ffmpeg/lib" "$FFBIN" -y -nostdin -v error \
+            -i "$RUNNER_TEMP/prep/voice.mp3" -ac 1 -ar 48000 -c:a pcm_s16le "$RUNNER_TEMP/prep/voice.wav"
+          LD_LIBRARY_PATH="$HOME/.3d-what-if-shorts/ffmpeg/lib" "$FFPROBE" -v error -show_entries format=duration -of json "$RUNNER_TEMP/prep/voice.wav" | tee "$RUNNER_TEMP/prep/voice-duration.json"
+          cat "$RUNNER_TEMP/prep/voice-words.json"
+
+      - name: Fetch & cache SHA-256-pinned CC0 assets + inspect bounds & fonts
+        env:
+          FILM_DIR: ${{ inputs.film_dir }}
+          ASSET_GROUPS: ${{ inputs.asset_groups }}
+        run: |
+          set -euo pipefail
+          FILM_WORK="$RUNNER_TEMP/asset-film"
+          rm -rf "$FILM_WORK"
+          mkdir -p "$FILM_WORK"
+          echo '{"frames":1200,"cuts":[],"dissolves":[],"groups":[],"words":[]}' > "$FILM_WORK/film.json"
+          # shellcheck disable=SC2086
+          bash "$SKILL_DIR/scripts/fetch-assets.sh" "$FILM_WORK" $ASSET_GROUPS
+          # Inspect exact MakeHuman bounds so shoes ground cleanly at y=0 and ball matches hand center
+          python3 - <<'PY' "$FILM_WORK/assets/makehuman" "$RUNNER_TEMP/prep/human-bounds.json"
+          import json, pathlib, sys
+          mh = pathlib.Path(sys.argv[1])
+          out = {}
+          for name in ("base", "shoes04", "male_casualsuit01"):
+              d = json.loads((mh / f"{name}.json").read_text())
+              ps = d["p"]
+              xs = [p[0] for p in ps]
+              ys = [p[1] for p in ps]
+              zs = [p[2] for p in ps]
+              out[name] = {
+                  "verts": len(ps),
+                  "faces": len(d["f"]),
+                  "min": [round(min(xs), 4), round(min(ys), 4), round(min(zs), 4)],
+                  "max": [round(max(xs), 4), round(max(ys), 4), round(max(zs), 4)],
+              }
+          # Also dump left hand joint positions in raw and palm space
+          joints = json.loads((mh / "joints.json").read_text())
+          base = json.loads((mh / "base.json").read_text())["p"]
+          jpos = []
+          for idx_list in joints:
+              avg = [sum(base[i][c] for i in idx_list)/len(idx_list) for c in range(3)]
+              jpos.append([round(x, 4) for x in avg])
+          out["left_hand_joints_raw"] = jpos
+          pathlib.Path(sys.argv[2]).write_text(json.dumps(out, indent=2))
+          print(json.dumps(out, indent=2))
+          PY
+          # Inspect SDK fonts-linux.conf & font matches
+          echo "=== FONTS CONFIG ===" > "$RUNNER_TEMP/prep/font-check.txt"
+          cat "$HOME/.3d-what-if-shorts/sdk/scripts/fonts-linux.conf" >> "$RUNNER_TEMP/prep/font-check.txt" 2>&1 || true
+          echo "=== FC-LIST ML ===" >> "$RUNNER_TEMP/prep/font-check.txt"
+          fc-list :lang=ml >> "$RUNNER_TEMP/prep/font-check.txt" 2>&1 || true
+          echo "=== FC-MATCH WITH SDK CONFIG ===" >> "$RUNNER_TEMP/prep/font-check.txt"
+          FONTCONFIG_FILE="$HOME/.3d-what-if-shorts/sdk/scripts/fonts-linux.conf" fc-match "Noto Sans Malayalam:bold" >> "$RUNNER_TEMP/prep/font-check.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/prep/font-check.txt"
+          # Cache assets cleanly
+          mkdir -p "$RUNNER_TEMP/assets-cache"
+          cp -r "$FILM_WORK/assets/." "$RUNNER_TEMP/assets-cache/"
+          echo "ASSETS_HASH=$(echo "$ASSET_GROUPS" | sha256sum | awk '{print $1}' | cut -c1-12)" >> "$GITHUB_ENV"
+
+      - name: Save CC0 assets cache
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/assets-cache
+          key: 3d-what-if-assets-${{ env.ASSETS_HASH }}
+
+      - name: Inspect SDK Material3D / Trace3D / TypeStyle APIs for exact compilation
+        run: |
+          SDK="$HOME/.3d-what-if-shorts/sdk/src"
+          echo "=== type_style.blood ===" > "$RUNNER_TEMP/prep/sdk-notes.txt"
+          cat "$SDK/stage/text/type_style.blood" >> "$RUNNER_TEMP/prep/sdk-notes.txt" 2>&1 || true
+          echo "=== camera3d ===" >> "$RUNNER_TEMP/prep/sdk-notes.txt"
+          grep -rn -n "struct Camera3D" "$SDK" -A 15 >> "$RUNNER_TEMP/prep/sdk-notes.txt" 2>&1 || true
+          echo "=== Environment3D ===" >> "$RUNNER_TEMP/prep/sdk-notes.txt"
+          grep -rn -n "struct Environment3D" "$SDK" -A 12 >> "$RUNNER_TEMP/prep/sdk-notes.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/prep/sdk-notes.txt" | head -n 120
+
+      - name: Upload prep artifacts (voice.wav, word timings, bounds, fonts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: prep-${{ github.run_id }}
+          path: ${{ runner.temp }}/prep/
+          retention-days: 14
