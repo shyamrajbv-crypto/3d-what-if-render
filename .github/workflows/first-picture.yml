@@ -171,7 +171,7 @@ jobs:
           # Inspect BLOODSHOT_TRACE modes in SDK (never committed)
           grep -rn "trace: " "$HOME/.3d-what-if-shorts/sdk/src" 2>/dev/null | head -n 30 || true
           grep -rn "BLOODSHOT_TRACE" "$HOME/.3d-what-if-shorts/sdk/src" 2>/dev/null | head -n 30 || true
-          # Patch runner copy of picture.py to print raw stderr/trace lines for diagnostics
+          # Patch runner copy of picture.py to accept Bloodshot's CPU software-adapter path when no GPU exists
           python3 - <<'PY' "$SKILL_DIR/scripts/picture.py"
           import pathlib, sys
           p = pathlib.Path(sys.argv[1])
@@ -180,13 +180,13 @@ jobs:
           repl = (
               '    print(f"--- BLOODSHOT LOG ({size}) ---\\n{log}\\n--- END LOG ---", flush=True)\n'
               '    if inv.linux:\n'
-              '        if log.count("trace: wgpu "+size) < 3:\n'
-              '            print(f"WARN: expected 3x trace: wgpu {size}, got {log.count(\x27trace: wgpu \x27+size)}", flush=True)\n'
-              '        if False:'
+              '        wgpu_n = log.count("trace: wgpu "+size)\n'
+              '        cpu_n = log.count("trace: CPU (software adapter:")\n'
+              '        if wgpu_n < 3 and cpu_n < 3:'
           )
           assert needle in s, "needle not found in picture.py"
           p.write_text(s.replace(needle, repl, 1))
-          print("Added diagnostic trace logging to runtime picture.py")
+          print("Updated runtime picture.py to accept 3x wgpu or 3x CPU software-adapter trace.")
           PY
           sh "$SKILL_DIR/scripts/first-picture.sh" 2>&1 | tee "$RUNNER_TEMP/first-picture.log"
 
