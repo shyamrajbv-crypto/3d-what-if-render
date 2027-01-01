@@ -330,8 +330,11 @@ priv fn paint_earth(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32) {
     let y_norm = by0/22.0
     let core_pulse = std.f32.exp(-10.0*sq(y_norm))
     mantle(q,mut s,r.earth,zero(),22.0,t,core_pulse,0.0,true)
-    // Subtle crisp blue atmospheric limb around the globe
-    air_rim(r.earth,mut s,zero(),22.0,lens(2u64,t),0.72)
+    // Subtle crisp blue atmospheric limb only when camera is outside Earth's radius (avoids sqrt(<0))
+    let cam2 = lens(2u64,t)
+    if cam2.eye.length()>23.5 {
+        air_rim(r.earth,mut s,zero(),22.0,cam2,0.72)
+    }
 
     // Drilled pole-to-pole half-open titanium cutaway shaft straight down Y axis
     s.instance(r.earth_shaft_id,at(zero()),dark_casing())
