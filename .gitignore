@@ -1,0 +1,8 @@
+.build/
+out/
+*.png
+*.mp4
+*.wav
+*.log
+.DS_Store
+__pycache__/
