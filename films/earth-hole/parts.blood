@@ -263,7 +263,7 @@ priv fn grass_ring(q:Solids,mut s:bloodshot.Scene3D,tuft:Prop,r_min:f32,r_max:f3
         let rad = r_min+(r_max-r_min)*std.f32.sqrt(f)
         let p = v(std.f32.cos(a)*rad,0.0,std.f32.sin(a)*rad)
         let sc = 0.72+0.55*rand(i*37)
-        place(tuft,mut s,at(p).yaw(rand(i*19)*std.f32.TAU).scaled(sc,sc*1.1,sc))
+        place(tuft,mut s,at(p).yaw(rand(i*19)*std.f32.TAU).scaled(sc,sc*1.1,sc),surface_paint(tuft,v(0.82,0.95,0.70),0.56))
     }
 }
 
