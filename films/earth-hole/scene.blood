@@ -210,8 +210,8 @@ priv fn paint_surface(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32,far_side:bool)
     s.instance(r.lawn_id,at(zero()),finish(r.grass,v(0.56,0.72,0.50),1.0,0.68))
     grass_ring(q,mut s,r.tuft,12.0,26.0,56u64)
 
-    // Subtle crisp amber lip marker around top edge of bore
-    s.instance(q.wire,at(v(0.0,0.565,0.0)).pitch(std.f32.PI*0.5).scaled(2.90,2.90,1.0),
+    // Subtle crisp amber lip marker lying flat in XZ plane (Mesh3D.ring is Y-up!) flush on top of concrete rim
+    s.instance(q.wire,at(v(0.0,0.57,0.0)).scaled(3.05,1.0,3.05),
         lit_surface(r.lamp,matte(v(0.92,0.40,0.10)),v(0.55,0.22,0.04)))
 
     // Concrete instrument pedestal holding upright +Z brass speed gauge & clock
@@ -365,9 +365,9 @@ priv fn paint_earth(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32) {
         scatter_arc(q,mut s,v(0.0,by0,sz),t-26.2,end-t,2.4,true,14u64)
     }
 
-    // Upright +Z brass speed gauge tracking 0 -> 9.9 km/s cleanly beside the shaft
+    // Upright +Z brass speed gauge tracking 0 -> 9.9 km/s clearly in front of globe & beside shaft
     let speed_kms = prem_speed_kms(s0)
-    front_gauge(q,mut s,v(5.0,by0+0.6,bz+1.2),1.45,speed_kms,10.0)
+    front_gauge(q,mut s,v(5.0,by0+0.6,bz+2.4),1.45,speed_kms,10.0)
 }
 
 priv fn paint(r:Rig,mut s:bloodshot.Scene3D,k:u64,t:f32,end:f32) {
