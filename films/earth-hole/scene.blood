@@ -28,7 +28,7 @@ priv struct Rig {
 
 priv fn construct(mut g:bloodshot.Geometry3D,move cues:Vec<Line>,offset:i64) -> Rig needs { std.sys.Fs } fails { bloodshot.Error } {
     let q = solids(mut g)
-    let lamp = glow_map(mut g)
+    let lamp = glow_map(mut g)?
     let ph = "assets/polyhaven"
     let sky = day_sky(mut g,"$ph/kloofendal_48d_partly_cloudy_puresky/kloofendal_48d_partly_cloudy_puresky_2k.hdr")?
     let concrete = maps(mut g,ph,"concrete_layers_02")?
@@ -226,8 +226,8 @@ priv fn paint_surface(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32,far_side:bool)
         let by0 = shot0_ball_y(t)
         let by1 = shot0_ball_y(end)
         let ball_r:f32 = 0.72
-        let bx:f32 = if t<6.12 { -1.1 } else { mix(-1.1,0.0,out(t,6.12,6.95)) }
-        let bx_e:f32 = if end<6.12 { -1.1 } else { mix(-1.1,0.0,out(end,6.12,6.95)) }
+        let bx:f32 = if t<6.12 { -1.1 } else { -1.1 + 1.1*out(t,6.12,6.95) }
+        let bx_e:f32 = if end<6.12 { -1.1 } else { -1.1 + 1.1*out(end,6.12,6.95) }
         s.moving_instance(q.orb,size(v(bx,by0,0.0),ball_r),size(v(bx_e,by1,0.0),ball_r),chrome_steel())
 
         // Thin glowing vertical drop-path guide ring from ball straight down into shaft
