@@ -113,6 +113,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             jq glslc pkg-config rsync curl ca-certificates make unzip fontconfig fonts-noto-core \
+            python3-gi python3-cairo gir1.2-pangocairo-1.0 libcairo2 libpango-1.0-0 libpangocairo-1.0-0 python3-pil \
             mesa-vulkan-drivers vulkan-tools libvulkan1 \
             libwayland-dev libxcb1-dev libxkbcommon-dev \
             libfontconfig1-dev libharfbuzz-dev libfreetype-dev libfribidi-dev \
@@ -147,24 +148,19 @@ jobs:
           new = "r'deviceType\\s*=\\s*(?:PHYSICAL_DEVICE_TYPE_)?(?:(?:DISCRETE|INTEGRATED)_GPU|CPU)'"
           p.write_text(s.replace(old, new, 1) if old in s else s.replace("DISCRETE|INTEGRATED)_GPU", "DISCRETE|INTEGRATED)_GPU|PHYSICAL_DEVICE_TYPE_CPU|CPU", 1))
           PY
-          python3 - <<'PY' "$SKILL_DIR/scripts/captions_patch.py" "$SKILL_DIR/kit/captions.blood"
+          python3 - <<'PY' "$SKILL_DIR/kit/captions.blood"
           import pathlib, sys
-          p = pathlib.Path(sys.argv[2])
+          p = pathlib.Path(sys.argv[1])
           out = []
           for line in p.read_text().splitlines():
               if "st.type_line(mut view,cue.label,cue.label," in line:
                   ind = line[:len(line) - len(line.lstrip())]
-                  out += [
-                      ind + "let max_w = st.canvas.w*0.80",
-                      ind + "let w0 = style.width(cue.label)",
-                      ind + "let eff_h = if w0>max_w { height*max_w/w0 } else { height }",
-                      ind + "let eff_style = bloodshot.TypeStyle.new(eff_h*h/0.738,ui.FACE_BOLD,ui.Color.from_rgb(0xffffffu32,1.0))",
-                      ind + "let ew = eff_style.width(cue.label)",
-                      ind + "st.type_line(mut view,cue.label,cue.label,bloodshot.StyledTextSpec { x:(st.canvas.w-ew)*0.5,y:h*(y-eff_h*0.78),style:eff_style })",
-                  ]
+                  # Skip Bloodshot's Latin-only rasterizer; real HarfBuzz/PangoCairo Malayalam overlay runs after OIDN!
+                  out.append(ind + "let _ = cue.label")
               else:
                   out.append(line)
           p.write_text("\n".join(out) + "\n")
+          print("Disabled Latin-only type_line for Malayalam PangoCairo+HarfBuzz overlay.")
           PY
           echo "SKILL_DIR=$SKILL_DIR" >> "$GITHUB_ENV"
           echo "VERS_HASH=$(sha256sum "$SKILL_DIR/VERSIONS.json" | awk '{print $1}' | cut -c1-16)" >> "$GITHUB_ENV"
@@ -247,6 +243,66 @@ jobs:
               mv "$OUT/tmp/new/f$f.dn.png" "$OUT/frames/f$f.png"
             fi
             rm -rf "$OUT/tmp"
+            # Overlay true HarfBuzz/PangoCairo-shaped Malayalam caption (Noto Sans Malayalam Bold + soft dark shadow)
+            /usr/bin/python3 - "$FILM_ABS/film.json" "$OUT/frames/f$f.png" "$f" <<'PY'
+          import json, sys
+          import cairo, gi
+          gi.require_version("Pango", "1.0")
+          gi.require_version("PangoCairo", "1.0")
+          from gi.repository import Pango, PangoCairo
+          from PIL import Image, ImageFilter
+
+          film = json.loads(open(sys.argv[1], encoding="utf-8").read())
+          png_path = sys.argv[2]
+          frame = int(sys.argv[3])
+          t = frame / 30.0
+          words, groups = film["words"], film["groups"]
+          i = 0
+          active = None
+          for g in groups:
+              start = words[i]["from"]
+              end = words[i + g - 1]["to"]
+              if start <= t < end:
+                  active = " ".join(w["word"] for w in words[i:i + g])
+                  break
+              i += g
+          if active:
+              base = Image.open(png_path).convert("RGBA")
+              W, H = base.size
+              surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+              ctx = cairo.Context(surf)
+              layout = PangoCairo.create_layout(ctx)
+              font_px = max(20, int(H * 0.042))
+              fd = Pango.FontDescription(f"Noto Sans Malayalam Bold {font_px}px")
+              layout.set_font_description(fd)
+              layout.set_text(active, -1)
+              ink, log = layout.get_pixel_extents()
+              max_w = int(W * 0.84)
+              if log.width > max_w and log.width > 0:
+                  font_px = max(14, int(font_px * max_w / log.width))
+                  fd = Pango.FontDescription(f"Noto Sans Malayalam Bold {font_px}px")
+                  layout.set_font_description(fd)
+                  ink, log = layout.get_pixel_extents()
+              tx = (W - log.width) / 2.0 - log.x
+              ty = H * 0.78 - log.height / 2.0 - log.y
+              sh_surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+              sctx = cairo.Context(sh_surf)
+              sctx.set_source_rgba(0.02, 0.03, 0.05, 0.94)
+              sctx.move_to(tx, ty + max(2.0, H * 0.0025))
+              PangoCairo.show_layout(sctx, layout)
+              sctx.set_line_width(max(3.5, H * 0.0055))
+              PangoCairo.layout_path(sctx, layout)
+              sctx.stroke()
+              sh_img = Image.frombuffer("RGBA", (W, H), sh_surf.get_data(), "raw", "BGRA", 0, 1).copy()
+              sh_img = sh_img.filter(ImageFilter.GaussianBlur(radius=max(1.5, H * 0.0020)))
+              base = Image.alpha_composite(base, sh_img)
+              ctx.set_source_rgba(1.0, 1.0, 1.0, 1.0)
+              ctx.move_to(tx, ty)
+              PangoCairo.show_layout(ctx, layout)
+              fg_img = Image.frombuffer("RGBA", (W, H), surf.get_data(), "raw", "BGRA", 0, 1).copy()
+              base = Image.alpha_composite(base, fg_img)
+              base.convert("RGB").save(png_path)
+          PY
             t1=$(python3 -c 'import time; print(time.monotonic())')
             dt=$(python3 -c "print(f'{$t1-$t0:.2f}')")
             echo -e "$f\t$dt\t$SIZE" >> "$OUT/timings.tsv"

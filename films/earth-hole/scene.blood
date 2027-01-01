@@ -1,9 +1,9 @@
 // Steel Ball Through Earth — 43.00s (1290 frames @ 30fps)
-// 4 continuous story acts with 27 evidence views:
-//   Shot 0 (k=0, f0..289):    Sunlit surface collar + MakeHuman person dropping steel ball into open bore
-//   Shot 1 (k=1, f290..529):  Deep shaft cutaway, Kola 12 km marker, vacuum heat-shield rings
-//   Shot 2 (k=2, f530..994):  Layered NASA Earth cutaway + straight pole-to-pole tunnel, PREM 9.9 km/s & 0g center
-//   Shot 3 (k=3, f995..1289): Far-side deceleration, 38:11 clock, antipodal emergence, v=0 apex & fall back
+// 4 continuous story acts with 27 evidence views (proof-fixed pass 2):
+//   Shot 0 (k=0, f0..289):    Sunlit surface collar + clean grounded MakeHuman person dropping steel ball
+//   Shot 1 (k=1, f290..529):  Open -Z cutaway rock/soil shaft, Kola 12 km marker, vacuum heat-shield rings
+//   Shot 2 (k=2, f530..994):  Layered NASA Earth cutaway + open -Z pole-to-pole tunnel, PREM 9.9 km/s & 0g center
+//   Shot 3 (k=3, f995..1289): Far-side ascent shaft -> above-ground exit, 38:11 clock, v=0 apex & fall back
 
 priv struct Rig {
     q:Solids,
@@ -16,6 +16,7 @@ priv struct Rig {
     tuft:Prop,
     collar_id:bloodshot.MeshId,
     lawn_id:bloodshot.MeshId,
+    full_ring_id:bloodshot.MeshId,
     shaft_id:bloodshot.MeshId,
     ring_id:bloodshot.MeshId,
     earth_shaft_id:bloodshot.MeshId,
@@ -50,12 +51,13 @@ priv fn construct(mut g:bloodshot.Geometry3D,move cues:Vec<Line>,offset:i64) -> 
         rock,
         grass,
         tuft,
-        collar_id:build_collar(mut g,2.8,10.0,62.0,0.68,72u64),
-        lawn_id:build_lawn_ring(mut g,9.8,72.0,72u64),
-        shaft_id:build_half_tube(mut g,2.8,4.6,82.0,48u64),
-        ring_id:build_half_ring(mut g,2.62,2.92,0.34,48u64),
-        earth_shaft_id:build_half_tube(mut g,0.88,1.18,44.4,36u64),
-        earth_ring_id:build_half_ring(mut g,0.80,0.98,0.18,36u64),
+        collar_id:build_collar(mut g,2.8,11.8,62.0,0.56,72u64),
+        lawn_id:build_lawn_ring(mut g,11.4,78.0,72u64),
+        full_ring_id:build_full_ring(mut g,2.60,2.82,0.30,64u64),
+        shaft_id:build_half_tube(mut g,2.95,4.6,82.0,48u64),
+        ring_id:build_half_ring(mut g,2.78,3.06,0.34,48u64),
+        earth_shaft_id:build_half_tube(mut g,1.05,1.35,44.4,36u64),
+        earth_ring_id:build_half_ring(mut g,0.96,1.14,0.18,36u64),
         earth,
         person,
         cues:move cues,
@@ -65,23 +67,21 @@ priv fn construct(mut g:bloodshot.Geometry3D,move cues:Vec<Line>,offset:i64) -> 
 
 // ---------- Ball & story timing helpers (locked to voice-words.json) ----------
 
-// Shot 0 ball vertical position (y=0 is ground surface; hole center is (0, 0, 0))
+// Person stands at (-6.3, 0.0, -1.5) -> both shoes on flat concrete apron (r = 3.76..11.8)
+// Left hand sits near (-6.3 + 4.42, 9.75, -1.5 + 1.48) = (-1.88, 9.75, -0.02) right over the bore!
 priv fn shot0_ball_y(t:f32) -> f32 {
-    // Held in left hand at y = 9.55 until t = 6.12s ("വീഴുന്ന"), then accelerates downward g = 98 dm/s^2
-    if t<=6.12 { 9.55 } else { 9.55 - 12.2*sq(t-6.12) }
+    if t<=6.12 { 9.55 } else { 9.55 - 12.6*sq(t-6.12) }
 }
 
-// Shot 1 shaft cutaway vertical travel (Kola 12 km marker sits at y = -18.0)
+priv fn shot0_ball_x(t:f32) -> f32 {
+    if t<6.12 { -1.85 } else { -1.85 + 1.85*out(t,6.12,6.85) }
+}
+
 priv fn shot1_ball_y(t:f32) -> f32 {
-    // Enters top at y = 18.0 (t=9.67s), blasts past Kola 12 km at t=12.23s (y = -4.0), continues deeper
     let u = ramp(t,9.67,17.67)
     16.0 - 44.0*(0.55*u + 0.45*u*u)
 }
 
-// Shot 2 planetary cutaway travel: s in [0.02, 0.56] across t in [17.67, 33.17]
-//   t=17.93 (35 km): s=0.04  (crust -> mantle)
-//   t=21.60 (core):  s=0.27  (mantle -> outer core)
-//   t=26.02 (center): s=0.45 -> passes exact r=0 at t=27.91 ("9.9") -> zero-g linger view to 32.4s
 priv fn shot2_s(t:f32) -> f32 {
     0.03 + 0.55*ramp(t,17.67,33.17)
 }
@@ -90,17 +90,22 @@ priv fn shot2_ball_y(t:f32) -> f32 {
     22.0*prem_pos(shot2_s(t))
 }
 
-// Shot 3 far-side emergence + stop v=0 at t=38.65..39.35 + plunge back down into hole
+// Shot 3: t in [33.17, 36.20) = open cutaway shaft climb; t in [36.20, 43.00] = far-side surface emergence!
+priv fn shot3_climb_y(t:f32) -> f32 {
+    let u = ramp(t,33.17,36.20)
+    -20.0 + 34.0*(1.0 - sq(1.0-u)*0.5)
+}
+
 priv fn shot3_ball_y(t:f32) -> f32 {
-    if t<38.65 {
-        let u = ramp(t,33.17,38.65)
+    if t<36.20 {
+        shot3_climb_y(t)
+    } else if t<38.65 {
+        let u = ramp(t,36.20,38.65)
         let ease = 1.0 - sq(1.0-u)
-        -24.0 + 28.4*ease
+        -2.5 + 6.9*ease
     } else if t<39.35 {
-        // Momentary zero-velocity pause just above far-side collar rim (rim top = 0.68)
-        4.4 + 0.25*std.f32.sin(std.f32.PI*ramp(t,38.65,39.35))
+        4.4 + 0.22*std.f32.sin(std.f32.PI*ramp(t,38.65,39.35))
     } else {
-        // Reverses and drops right back down the drilled hole!
         4.4 - 16.5*sq(t-39.35)
     }
 }
@@ -109,73 +114,76 @@ priv fn shot3_ball_y(t:f32) -> f32 {
 
 priv fn subject(k:u64,t:f32) -> bloodshot.V3 {
     if k==0 {
-        if t<3.6 { v(-1.6,7.0,0.0) }
-        else if t<6.12 { v(-1.1,9.55,0.2) }
-        else { v(0.0,std.num.max<f32>(-22.0,shot0_ball_y(t)),0.0) }
+        if t<3.8 { v(-1.2,7.2,0.0) }
+        else if t<6.12 { v(-1.85,9.55,0.0) }
+        else { v(shot0_ball_x(t),std.num.max<f32>(-22.0,shot0_ball_y(t)),0.0) }
     } else if k==1 {
         v(0.0,shot1_ball_y(t),0.0)
     } else if k==2 {
         let by = shot2_ball_y(t)
-        // Slight blend toward globe center during wide mantle/core views
         let w_center = ramp(t,21.5,24.5)*(1.0-ramp(t,26.0,27.5))
-        mix(v(0.0,by,0.0),v(0.0,by*0.35,0.0),w_center*0.4)
+        mix(v(0.0,by,0.22),v(0.0,by*0.35,0.22),w_center*0.4)
     } else {
-        let by = shot3_ball_y(t)
-        v(0.0,std.num.max<f32>(-20.0,by),0.0)
+        if t<36.20 {
+            v(0.0,shot3_climb_y(t),0.0)
+        } else {
+            v(0.0,std.num.max<f32>(-1.5,shot3_ball_y(t)),0.0)
+        }
     }
 }
 
 priv fn lens(k:u64,t:f32) -> bloodshot.Camera3D {
     let a = subject(k,t)
     if k==0 {
-        if t<3.6 {
-            // Hero low-medium establishing view: grounded person on collar + ball + open hole + pedestal
-            let u = t/3.6
-            follow(a,zoom(24.0,15.5,u),-0.28+0.68*u,0.28+0.12*u,a,0.002)
+        if t<3.8 {
+            // Hero establishing shot: full grounded person + gleaming steel ball + open bore + pedestal dials
+            let u = t/3.8
+            follow(a,zoom(24.5,16.5,u),-0.22+0.52*u,0.24+0.08*u,a,0.002)
         } else if t<6.12 {
-            // Close-up tracking articulated hand gripping & releasing the steel ball over the bore
-            let u = ramp(t,3.6,6.12)
-            follow(a,zoom(12.0,6.2,u),0.36-0.24*u,0.16-0.06*u,a,0.003)
+            // Tight hand-and-ball release angle (person's own arm and hand, no floating duplicates)
+            let u = ramp(t,3.8,6.12)
+            follow(a,zoom(11.5,7.2,u),0.32-0.28*u,0.16-0.06*u,a,0.0025)
         } else {
-            // Chase falling ball past concrete rim straight into shaft!
+            // Chase falling ball past concrete rim straight down into the open bore
             let u = ramp(t,6.12,9.67)
-            follow(a,zoom(7.2,13.5,u),0.12+0.32*u,0.34+0.42*u,a,0.002)
+            follow(a,zoom(7.8,14.2,u),0.08+0.36*u,0.32+0.44*u,a,0.002)
         }
     } else if k==1 {
-        // Continuous vertical cutaway chase with subtle oblique swing past Kola 12 km marker
+        // Unobstructed +Z view straight into the open -Z cutaway rock/soil shaft!
         let u = ramp(t,9.67,17.67)
-        let width = zoom(12.5,17.0,whip(t,12.23,1.2))
-        let az = -0.35 + 0.72*u
-        let el = 0.08 + 0.14*std.f32.sin(u*std.f32.PI)
-        follow(a,width,az,el,a,0.002)
+        let width = zoom(12.2,17.5,whip(t,12.23,1.2))
+        let az = -0.32 + 0.64*u
+        let el = 0.06 + 0.14*std.f32.sin(u*std.f32.PI)
+        follow(a,width,az,el,a,0.0018)
     } else if k==2 {
-        // Dramatic NASA cutaway Earth sweep -> dive into outer core -> tight 9.9 km/s center pass!
+        // Wide NASA cutaway Earth -> punchy core dive -> tight center pass (fixes 4.13s gap!) -> pullback
         let u = ramp(t,17.67,33.17)
         let width = if t<21.5 {
-            zoom(58.0,34.0,ramp(t,17.67,21.5))
+            zoom(62.0,34.0,ramp(t,17.67,21.5))
         } else if t<26.0 {
-            zoom(34.0,16.5,ramp(t,21.5,26.0))
-        } else if t<30.0 {
-            zoom(16.5,10.5,whip(t,28.0,1.4))
+            zoom(34.0,15.5,ramp(t,21.5,26.0))
+        } else if t<28.4 {
+            zoom(15.5,8.2,ramp(t,26.0,28.4))
+        } else if t<30.6 {
+            zoom(8.2,19.5,whip(t,29.5,1.0))
         } else {
-            zoom(10.5,26.0,ramp(t,30.0,33.17))
+            zoom(19.5,36.0,ramp(t,30.6,33.17))
         }
-        let az = -0.46 + 0.92*u
-        let el = 0.14 - 0.22*std.f32.sin(u*std.f32.PI)
+        let az = -0.44 + 0.88*u
+        let el = 0.12 - 0.24*std.f32.sin(u*std.f32.PI)
         follow(a,width,az,el,a,0.0015)
     } else {
-        // Far-side emergence, brass 38:11 clock reveal, momentary stop v=0, second plunge
-        let u = ramp(t,33.17,43.0)
-        let width = if t<37.6 {
-            zoom(18.0,13.0,ramp(t,33.17,37.6))
-        } else if t<39.6 {
-            zoom(13.0,10.2,whip(t,38.8,0.8))
+        if t<36.20 {
+            // Inside open -Z cutaway shaft ascending toward surface!
+            let u = ramp(t,33.17,36.20)
+            follow(a,zoom(16.0,12.5,u),0.26-0.52*u,0.08+0.12*u,a,0.002)
         } else {
-            zoom(10.2,17.5,ramp(t,39.6,43.0))
+            // Above ground watching far-side collar + BOTH pedestal dials + apex v=0 + plunge back!
+            let u = ramp(t,36.20,43.00)
+            let w = if t<39.2 { zoom(18.5,14.5,whip(t,38.8,0.8)) } else { zoom(14.5,20.5,ramp(t,39.2,43.0)) }
+            let aim = v(1.6,std.num.max<f32>(1.6,shot3_ball_y(t)*0.72),0.0)
+            follow(aim,w,0.22-0.46*u,0.26+0.16*u,aim,0.002)
         }
-        let az = 0.34 - 0.68*u
-        let el = 0.12 + 0.26*ramp(t,36.8,42.5)
-        follow(a,width,az,el,a,0.002)
     }
 }
 
@@ -183,84 +191,64 @@ priv fn lens(k:u64,t:f32) -> bloodshot.Camera3D {
 
 priv fn paint_surface(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32,far_side:bool) {
     let q = r.q
-    // Readable sunlit daylight HDR sky
-    s.set_environment(bloodshot.Environment3D { image:r.sky,strength:1.25,rotation:if far_side { 2.4 } else { 0.85 },linear_filter:true })
-    // Warm golden directional key + gentle cool sky bounce
-    s.area_light(q.card,v(18.0,26.0,16.0),v(-1.0,4.0,0.0),up(),12.0,12.0,v(520.0,468.0,395.0))
-    s.area_light(q.card,v(-16.0,12.0,14.0),zero(),up(),10.0,8.0,v(85.0,115.0,165.0))
+    // Rich natural golden-afternoon HDR daylight (lowered from 1.25 -> 0.82 for deeper contrast!)
+    s.set_environment(bloodshot.Environment3D { image:r.sky,strength:0.82,rotation:if far_side { 2.4 } else { 0.85 },linear_filter:true })
+    s.area_light(q.card,v(20.0,24.0,14.0),v(-1.0,4.0,0.0),up(),11.0,11.0,v(420.0,372.0,305.0))
+    s.area_light(q.card,v(-16.0,12.0,14.0),zero(),up(),10.0,8.0,v(62.0,88.0,132.0))
 
     // Seamless concrete bore collar with open circular hole + bottomless vertical shaft
-    s.instance(r.collar_id,at(zero()),finish(r.concrete,white(),1.35,0.88))
-    // Soil cutaway skirt just below collar lip inside outer edge
-    for j in 0..5 {
-        let fy = -3.0 - 9.0*j.to_f32()
-        let tint_c = mix(v(0.72,0.62,0.52),v(0.32,0.28,0.25),j.to_f32()/4.0)
-        s.instance(r.ring_id,at(v(0.0,fy,0.0)).yaw(std.f32.PI*0.0).scaled(1.06,1.0,1.06),dark_casing())
-        s.instance(q.hoop,at(v(0.0,fy,0.0)).pitch(std.f32.PI*0.5).scaled(2.74,2.74,1.2),dark_casing())
-        let _ = tint_c
+    s.instance(r.collar_id,at(zero()),finish(r.concrete,white(),1.35,0.92))
+    // Full enclosed steel reinforcement rings cleanly inside shaft (never poking above rim!)
+    for j in 0..6 {
+        let fy = -2.2 - 8.5*j.to_f32()
+        s.instance(r.full_ring_id,at(v(0.0,fy,0.0)),dark_casing())
     }
-    // Lush lawn around concrete collar (cutout keeps shaft 100% open)
-    s.instance(r.lawn_id,at(zero()),finish(r.grass,v(0.68,0.82,0.62),1.0,0.65))
-    grass_ring(q,mut s,r.tuft,10.2,24.0,56u64)
+    // Lush lawn around concrete collar (cutout keeps bore 100% open)
+    s.instance(r.lawn_id,at(zero()),finish(r.grass,v(0.56,0.72,0.50),1.0,0.68))
+    grass_ring(q,mut s,r.tuft,12.0,26.0,56u64)
 
-    // Subtle glowing depth ring inside bore rim so the open shaft reads sharply against dark rock
-    s.instance(q.wire,at(v(0.0,0.48,0.0)).pitch(std.f32.PI*0.5).scaled(2.84,2.84,1.0),
-        lit_surface(r.lamp,matte(v(0.95,0.42,0.12)),v(0.45,0.18,0.04)))
+    // Subtle crisp amber lip marker around top edge of bore
+    s.instance(q.wire,at(v(0.0,0.565,0.0)).pitch(std.f32.PI*0.5).scaled(2.90,2.90,1.0),
+        lit_surface(r.lamp,matte(v(0.92,0.40,0.10)),v(0.55,0.22,0.04)))
 
-    // Concrete instrument pedestal next to rim holding brass speed gauge & clock
+    // Concrete instrument pedestal holding upright +Z brass speed gauge & clock
     let ped = v(5.8,0.0,-1.8)
-    cuboid(q,mut s,ped.add(v(0.0,1.65,0.0)),v(3.6,3.3,2.4),finish(r.concrete,white(),0.9,0.85))
-    cuboid(q,mut s,ped.add(v(0.0,3.38,0.0)),v(3.9,0.22,2.7),dark_casing())
+    cuboid(q,mut s,ped.add(v(0.0,1.65,0.0)),v(4.2,3.3,2.4),finish(r.concrete,white(),0.9,0.88))
+    cuboid(q,mut s,ped.add(v(0.0,3.38,0.0)),v(4.5,0.22,2.7),dark_casing())
     let speed_now = if far_side { 0.0 } else if t<=6.12 { 0.0 } else { std.num.min<f32>(9.9,(t-6.12)*0.45) }
-    let elapsed_min = if far_side { 38.18*ramp(t,33.17,38.0) } else { 0.0 }
-    front_gauge(q,mut s,ped.add(v(-0.92,4.35,0.25)),0.86,speed_now,10.0)
-    clock(q,mut s,ped.add(v(0.98,4.35,0.25)),0.82,elapsed_min/3.333)
+    let elapsed_min = if far_side { 38.18*ramp(t,36.2,38.4) } else { 0.0 }
+    front_gauge(q,mut s,ped.add(v(-1.05,4.45,0.25)),0.86,speed_now,10.0)
+    clock(q,mut s,ped.add(v(1.05,4.45,0.25)),0.84,elapsed_min/3.333)
 
     if !far_side {
-        // Full clothed MakeHuman person grounded firmly at x = -5.6 (shoes [-8.12, -3.08] strictly on concrete outside hole!)
-        let person_xf = at(v(-5.6,0.0,-1.5))
-        place_person(r.person,mut s,person_xf)
+        // Clean grounded MakeHuman person standing solidly on flat concrete apron (x = -6.3)
+        place_person(r.person,mut s,at(v(-6.3,0.0,-1.5)))
 
-        // Articulated hand close-up cue during t in [3.6, 6.7] right at the ball release position (-1.1, 9.55, 0.2)
-        // For wide framing (t < 3.6), show gleaming steel ball suspended cleanly under the person's left hand over the hole
+        let bx0 = shot0_ball_x(t)
+        let bx1 = shot0_ball_x(end)
         let by0 = shot0_ball_y(t)
         let by1 = shot0_ball_y(end)
         let ball_r:f32 = 0.72
-        let bx:f32 = if t<6.12 { -1.1 } else { -1.1 + 1.1*out(t,6.12,6.95) }
-        let bx_e:f32 = if end<6.12 { -1.1 } else { -1.1 + 1.1*out(end,6.12,6.95) }
-        s.moving_instance(q.orb,size(v(bx,by0,0.0),ball_r),size(v(bx_e,by1,0.0),ball_r),chrome_steel())
+        s.moving_instance(q.orb,size(v(bx0,by0,0.0),ball_r),size(v(bx1,by1,0.0),ball_r),chrome_steel())
 
-        // Thin glowing vertical drop-path guide ring from ball straight down into shaft
-        bar(q,mut s,v(bx,by0-ball_r-0.1,0.0),v(0.0,-6.0,0.0),0.045,v(0.95,0.42,0.08),true)
-
-        // Dust puff off concrete rim as ball plunges past y=0
-        if t>6.6 {
-            puff(q,mut s,v(0.0,0.4,0.0),t-6.75,end-t,2.4,v(0.76,0.72,0.66))
+        // Clean subtle short arrow underneath the ball showing gravity drop direction (not a huge pole!)
+        if t>5.2 {
+            bar(q,mut s,v(bx0,by0-ball_r-0.25,0.0),v(bx0,by0-ball_r-2.6,0.0),0.045,v(1.3,0.48,0.08),true)
         }
-        // Subtle articulated hand gesture insert during release window (grip -> open palm)
-        if t>=3.5 && t<=7.2 {
-            let grip_a = 1.0 - ramp(t,5.88,6.28)
-            let grip_b = 1.0 - ramp(end,5.88,6.28)
-            let h_xf = at(v(-1.1,10.22,0.12)).yaw(-0.35).pitch(0.18).scaled(1.18,1.18,1.18)
-            gesture(r.person.hand,mut s,r.person.skin_tex,h_xf,h_xf,grip_a,grip_b,grip_a*0.35)
-            // Wrist sleeve extending left back toward person's shoulder so no floating stump appears
-            let wrist = v(-1.1,10.22,0.12).add(v(-0.9,0.55,-0.55))
-            rod(q,mut s,wrist,v(-4.2,12.1,-1.1),0.56,matte(v(0.18,0.22,0.29)))
+        if t>6.6 {
+            puff(q,mut s,v(0.0,0.45,0.0),t-6.75,end-t,2.4,v(0.76,0.72,0.66))
         }
     } else {
-        // Far-side emergence, momentary zero-velocity hover, and plunge back down!
         let by0 = shot3_ball_y(t)
         let by1 = shot3_ball_y(end)
         let ball_r:f32 = 0.72
         s.moving_instance(q.orb,size(v(0.0,by0,0.0),ball_r),size(v(0.0,by1,0.0),ball_r),chrome_steel())
-        // Direction arrow flips cleanly downward once the ball pauses at apex (v=0) and drops back!
         if t<38.65 {
-            bar(q,mut s,v(1.65,by0,0.0),v(1.65,by0-2.8,0.0),0.06,v(1.0,0.34,0.08),true)
+            bar(q,mut s,v(1.65,by0,0.0),v(1.65,by0-2.6,0.0),0.06,v(1.3,0.40,0.08),true)
         } else if t<39.35 {
-            // Subtle glowing zero-speed halo ring right around ball at apex!
-            s.instance(q.wire,at(v(0.0,by0,0.0)).pitch(std.f32.PI*0.5).scaled(1.12,1.12,1.0),hot(v(1.8,0.88,0.22)))
+            s.instance(q.wire,at(v(0.0,by0,0.0)).pitch(std.f32.PI*0.5).scaled(1.12,1.12,1.0),hot(v(2.1,0.95,0.22)))
         } else {
-            bar(q,mut s,v(1.65,by0,0.0),v(1.65,by0-3.4,0.0),0.06,v(1.0,0.34,0.08),true)
+            bar(q,mut s,v(1.65,by0,0.0),v(1.65,by0-3.2,0.0),0.06,v(1.3,0.40,0.08),true)
         }
         if t>37.3 && t<39.0 {
             puff(q,mut s,v(0.0,0.45,0.0),t-37.35,end-t,2.6,v(0.84,0.78,0.70))
@@ -271,58 +259,56 @@ priv fn paint_surface(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32,far_side:bool)
     }
 }
 
-priv fn paint_shaft(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32) {
+priv fn paint_shaft(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32,ascending:bool) {
     let q = r.q
-    // Deep subterranean shaft walls: concrete upper, excavated soil mid, rock deep
-    s.area_light(q.card,v(8.0,6.0,16.0),v(0.0,shot1_ball_y(t),0.0),up(),12.0,16.0,v(260.0,228.0,198.0))
-    s.area_light(q.card,v(-9.0,-14.0,12.0),v(0.0,-8.0,0.0),up(),8.0,14.0,v(120.0,78.0,42.0))
+    let by0 = if ascending { shot3_climb_y(t) } else { shot1_ball_y(t) }
+    let by1 = if ascending { shot3_climb_y(end) } else { shot1_ball_y(end) }
+    s.area_light(q.card,v(8.0,by0+6.0,16.0),v(0.0,by0,0.0),up(),12.0,16.0,v(310.0,270.0,235.0))
+    s.area_light(q.card,v(-9.0,by0-10.0,12.0),v(0.0,by0,0.0),up(),8.0,14.0,v(160.0,96.0,52.0))
 
-    // Back stratigraphy wall continuously behind bore
-    layer(q,mut s,24.0,14.0,3.2,finish(r.concrete,white(),1.3,0.88))
-    layer(q,mut s,10.0,18.0,3.2,finish(r.soil,white(),1.4,0.94))
-    layer(q,mut s,-8.0,28.0,3.2,finish(r.rock,v(0.78,0.64,0.55),1.5,0.95))
+    // Back rock & soil stratigraphy cleanly BEHIND the open -Z cutaway bore (z <= -3.0)
+    cuboid(q,mut s,v(0.0,16.0,-5.2),v(26.0,16.0,4.0),finish(r.concrete,white(),1.3,0.88))
+    cuboid(q,mut s,v(0.0,0.0,-5.2),v(26.0,18.0,4.0),finish(r.soil,white(),1.4,0.94))
+    cuboid(q,mut s,v(0.0,-20.0,-5.2),v(26.0,28.0,4.0),finish(r.rock,v(0.78,0.64,0.55),1.5,0.95))
 
-    // Half-open tubular bore liner
+    // Open -Z half-tube cutaway bore liner (100% open toward +Z camera!)
     s.instance(r.shaft_id,at(v(0.0,-4.0,0.0)),finish(r.rock,v(0.55,0.48,0.44),1.0,0.92))
 
-    // Steel heat-shield / vacuum casing rings — glow cyan-amber when "വായു ഇല്ലാത്ത, ചൂട് താങ്ങുന്ന" hits (t>=14.24s)
-    let shield_on = ramp(t,14.2,15.5)
+    // Steel heat-shield / vacuum casing rings glowing cyan when active
+    let shield_on = if ascending { 1.0 } else { ramp(t,14.2,15.5) }
     for i in 0..17 {
         let ry = 22.0 - 4.5*i.to_f32()
-        let ring_mat = if shield_on>0.01 {
-            lit_surface(r.lamp,dark_casing(),v(0.28,0.82,1.15).mul(shield_on*0.9))
+        let ring_m = if shield_on>0.01 {
+            lit_surface(r.lamp,dark_casing(),v(0.28,0.85,1.25).mul(shield_on*0.95))
         } else {
             dark_casing()
         }
-        s.instance(r.ring_id,at(v(0.0,ry,0.0)),ring_mat)
+        s.instance(r.ring_id,at(v(0.0,ry,0.0)),ring_m)
     }
 
-    // Kola Superdeep 12 km glowing marker bar at y = -4.0 (crossed at t = 12.23s)
-    let kola_pulse = 0.6 + 0.8*sq(std.f32.sin((t-12.23)*5.0))*ramp(t,11.0,12.2)*(1.0-ramp(t,13.6,14.6))
-    bar(q,mut s,v(-5.8,-4.0,0.6),v(-2.2,-4.0,0.6),0.14,v(1.6,0.45,0.08).mul(kola_pulse+0.55),true)
-    bar(q,mut s,v(2.2,-4.0,0.6),v(5.8,-4.0,0.6),0.14,v(1.6,0.45,0.08).mul(kola_pulse+0.55),false)
-    cuboid(q,mut s,v(0.0,-4.0,-2.9),v(9.6,0.22,0.18),hot(v(1.4,0.38,0.06).mul(0.8+0.6*kola_pulse)))
-
-    // Falling steel ball + downward velocity indicator + subtle spark dust
-    let by0 = shot1_ball_y(t)
-    let by1 = shot1_ball_y(end)
-    s.moving_instance(q.orb,size(v(0.0,by0,0.0),0.84),size(v(0.0,by1,0.0),0.84),chrome_steel())
-    // Glowing rim marker ties ball visually to Shot 0 & Shot 2
-    s.instance(q.wire,at(v(0.0,by0,0.0)).pitch(std.f32.PI*0.5).scaled(1.06,1.06,1.0),hot(v(0.28,0.85,1.4)))
-    bar(q,mut s,v(1.55,by0,0.0),v(1.55,by0-3.2,0.0),0.07,v(1.3,0.48,0.1),true)
-    if t>12.0 && t<15.0 {
-        scatter_arc(q,mut s,v(0.0,by0+0.6,0.0),t-12.15,end-t,1.2,true,14u64)
+    if !ascending {
+        // Kola Superdeep 12 km glowing marker bar at y = -4.0 (crossed at t = 12.23s)
+        let kola_pulse = 0.65 + 0.8*sq(std.f32.sin((t-12.23)*5.0))*ramp(t,11.0,12.2)*(1.0-ramp(t,13.6,14.6))
+        bar(q,mut s,v(-6.2,-4.0,0.4),v(-2.8,-4.0,0.4),0.14,v(1.7,0.48,0.08).mul(kola_pulse+0.4),true)
+        bar(q,mut s,v(2.8,-4.0,0.4),v(6.2,-4.0,0.4),0.14,v(1.7,0.48,0.08).mul(kola_pulse+0.4),false)
+        cuboid(q,mut s,v(0.0,-4.0,-2.98),v(6.2,0.22,0.18),hot(v(1.5,0.40,0.06).mul(0.8+0.5*kola_pulse)))
     }
-    puff(q,mut s,v(0.0,by0+1.1,0.0),t-10.2,end-t,2.0,v(0.55,0.48,0.42))
+
+    // Gleaming chrome steel ball + halo + downward gravity arrow
+    s.moving_instance(q.orb,size(v(0.0,by0,0.0),0.90),size(v(0.0,by1,0.0),0.90),chrome_steel())
+    s.instance(q.wire,at(v(0.0,by0,0.0)).pitch(std.f32.PI*0.5).scaled(1.16,1.16,1.0),hot(v(0.32,0.92,1.6)))
+    bar(q,mut s,v(1.75,by0,0.2),v(1.75,by0-3.2,0.2),0.075,v(1.4,0.45,0.08),true)
+    if !ascending && t>12.0 && t<15.0 {
+        scatter_arc(q,mut s,v(0.0,by0+0.7,0.0),t-12.15,end-t,1.2,true,14u64)
+    }
+    puff(q,mut s,v(0.0,by0+1.1,0.0),if ascending { t-33.5 } else { t-10.2 },end-t,2.0,v(0.55,0.48,0.42))
 }
 
 priv fn paint_earth(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32) {
     let q = r.q
-    // Space lighting: cool rim key from sun direction + warm interior glow from mantle/core
     s.area_light(q.card,v(42.0,28.0,46.0),zero(),up(),24.0,24.0,v(920.0,880.0,835.0))
     s.area_light(q.card,v(-36.0,-14.0,28.0),zero(),up(),18.0,18.0,v(120.0,175.0,260.0))
 
-    // Layered cutaway NASA Blue Marble Earth (R = 22.0, front wedge opened straight toward +Z!)
     let s0 = shot2_s(t)
     let s1 = shot2_s(end)
     let by0 = 22.0*prem_pos(s0)
@@ -330,59 +316,59 @@ priv fn paint_earth(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32) {
     let y_norm = by0/22.0
     let core_pulse = std.f32.exp(-10.0*sq(y_norm))
     mantle(q,mut s,r.earth,zero(),22.0,t,core_pulse,0.0,true)
-    // Subtle crisp blue atmospheric limb only when camera is outside Earth's radius (avoids sqrt(<0))
     let cam2 = lens(2u64,t)
     if cam2.eye.length()>23.5 {
         air_rim(r.earth,mut s,zero(),22.0,cam2,0.72)
     }
 
-    // Drilled pole-to-pole half-open titanium cutaway shaft straight down Y axis
-    s.instance(r.earth_shaft_id,at(zero()),dark_casing())
+    // Open -Z pole-to-pole titanium cutaway shaft sitting slightly proud of cutaway wall so ZERO wall blocks the ball!
+    s.instance(r.earth_shaft_id,at(v(0.0,0.0,0.45)),dark_casing())
     for i in 0..17 {
         let ry = -20.0 + 2.5*i.to_f32()
         let heat = std.f32.exp(-2.8*sq(ry/22.0))
-        let ring_m = lit_surface(r.lamp,dark_casing(),mix(v(0.18,0.62,1.0),v(2.4,0.85,0.18),heat))
-        s.instance(r.earth_ring_id,at(v(0.0,ry,0.0)),ring_m)
+        let ring_m = lit_surface(r.lamp,dark_casing(),mix(v(0.18,0.68,1.25),v(2.6,0.92,0.20),heat))
+        s.instance(r.earth_ring_id,at(v(0.0,ry,0.45)),ring_m)
     }
 
-    // Gleaming chrome steel ball + subtle tracking halo ring so it reads unmistakably at both wide & close scale
-    let ball_r:f32 = 0.56
-    s.moving_instance(q.orb,size(v(0.0,by0,0.22),ball_r),size(v(0.0,by1,0.22),ball_r),chrome_steel())
-    s.instance(q.wire,at(v(0.0,by0,0.22)).pitch(std.f32.PI*0.5).scaled(0.95,0.95,1.0),
-        hot(mix(v(0.32,0.95,1.8),v(2.8,1.3,0.25),core_pulse)))
+    // Gleaming chrome steel ball + crisp cyan/gold halo clearly unobstructed at z = 0.72!
+    let ball_r:f32 = 0.66
+    s.moving_instance(q.orb,size(v(0.0,by0,0.72),ball_r),size(v(0.0,by1,0.72),ball_r),chrome_steel())
+    s.instance(q.wire,at(v(0.0,by0,0.72)).pitch(std.f32.PI*0.5).scaled(1.08,1.08,1.0),
+        hot(mix(v(0.32,1.0,2.1),v(3.2,1.45,0.28),core_pulse)))
 
-    // Live gravity-force arrow! Grows entering dense outer core (~1.09g), collapses to ZERO at center r=0, flips above center!
+    // Live gravity-force arrow (grows entering outer core ~1.09g, vanishes at r=0, flips above center!)
     let g_mag = prem_g(y_norm)
     if g_mag>0.06 {
         let dir_y:f32 = if y_norm>=0.0 { -1.0 } else { 1.0 }
         let arrow_len = 4.6*g_mag
-        let ax:f32 = 2.15
-        bar(q,mut s,v(ax,by0,0.6),v(ax,by0+dir_y*arrow_len,0.6),0.13,
-            mix(v(0.25,1.4,0.65),v(2.4,0.45,0.10),ramp(g_mag,0.7,1.09)),true)
+        let ax:f32 = 2.35
+        bar(q,mut s,v(ax,by0,1.1),v(ax,by0+dir_y*arrow_len,1.1),0.14,
+            mix(v(0.25,1.65,0.72),v(2.6,0.48,0.10),ramp(g_mag,0.7,1.09)),true)
     } else {
-        // Zero-gravity marker halo right at center!
-        s.instance(q.wire,at(v(0.0,0.0,0.4)).scaled(2.1,2.1,2.1),hot(v(0.45,2.2,1.6)))
+        s.instance(q.wire,at(v(0.0,0.0,1.0)).scaled(2.2,2.2,2.2),hot(v(0.45,2.4,1.8)))
     }
 
-    // Ambient center thermal embers when passing core
     if core_pulse>0.2 {
-        scatter_arc(q,mut s,v(0.0,by0,0.0),t-26.2,end-t,2.8,true,18u64)
+        scatter_arc(q,mut s,v(0.0,by0,0.6),t-26.2,end-t,2.4,true,14u64)
     }
 
-    // Live upright +Z brass speed gauge tracking 0 -> 9.9 km/s right beside the bore
+    // Upright +Z brass speed gauge tracking 0 -> 9.9 km/s cleanly beside the shaft
     let speed_kms = prem_speed_kms(s0)
-    let gpos = v(4.9,by0+0.8,2.2)
-    front_gauge(q,mut s,gpos,1.35,speed_kms,10.0)
+    front_gauge(q,mut s,v(4.8,by0+0.6,2.2),1.38,speed_kms,10.0)
 }
 
 priv fn paint(r:Rig,mut s:bloodshot.Scene3D,k:u64,t:f32,end:f32) {
     if k==0 {
         paint_surface(r,mut s,t,end,false)
     } else if k==1 {
-        paint_shaft(r,mut s,t,end)
+        paint_shaft(r,mut s,t,end,false)
     } else if k==2 {
         paint_earth(r,mut s,t,end)
     } else {
-        paint_surface(r,mut s,t,end,true)
+        if t<36.20 {
+            paint_shaft(r,mut s,t,end,true)
+        } else {
+            paint_surface(r,mut s,t,end,true)
+        }
     }
 }

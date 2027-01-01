@@ -1,6 +1,6 @@
-// Custom geometry, daylight HDR sky, MakeHuman rig, and cutaway shaft parts
-// for "Steel Ball Through Earth". All assets are loaded from SHA-256-pinned
-// CC0 folders under assets/ (fetched at render time).
+// Custom geometry, daylight HDR sky, clean MakeHuman rig, open cutaway shaft,
+// and upright brass gauges for "Steel Ball Through Earth".
+// All third-party assets are loaded from SHA-256-pinned CC0 folders under assets/.
 
 priv fn day_sky(mut g:bloodshot.Geometry3D,path:str) -> bloodshot.Map3D needs { std.sys.Fs } fails { bloodshot.Error } {
     let hdr = try { std.sys.Fs.read(path)? } catch {
@@ -9,19 +9,18 @@ priv fn day_sky(mut g:bloodshot.Geometry3D,path:str) -> bloodshot.Map3D needs { 
     g.hdr(hdr.view_of())?
 }
 
-// Annular concrete bore collar sitting flush at y=0.0 with a deep vertical
-// cylinder inner wall descending to y=-depth so the hole reads as bottomless.
+// Annular concrete bore collar sitting flush at y=0.04 with a compact lip bevel
+// so a standing person fits cleanly on flat concrete well outside the rim.
 priv fn build_collar(mut g:bloodshot.Geometry3D,r_in:f32,r_out:f32,depth:f32,rim_h:f32,segs:u64) -> bloodshot.MeshId {
     let m = bloodshot.Mesh3D {}
-    // Profile points (radius, y): inner bottom -> inner lip -> bevel -> outer rim -> ground apron
     let pts = [
         prof(r_in,-depth),
         prof(r_in,0.0),
-        prof(r_in,rim_h*0.72),
-        prof(r_in+0.16,rim_h),
-        prof(r_in+1.05,rim_h),
-        prof(r_in+1.25,rim_h*0.65),
-        prof(r_in+1.45,0.04),
+        prof(r_in,rim_h*0.76),
+        prof(r_in+0.12,rim_h),
+        prof(r_in+0.68,rim_h),
+        prof(r_in+0.82,rim_h*0.55),
+        prof(r_in+0.96,0.04),
         prof(r_out,0.04),
         prof(r_out,-0.6),
     ]
@@ -50,7 +49,7 @@ priv fn build_collar(mut g:bloodshot.Geometry3D,r_in:f32,r_out:f32,depth:f32,rim
 // Flat grass lawn with a circular cutout of radius r_cut so grass never covers the bore.
 priv fn build_lawn_ring(mut g:bloodshot.Geometry3D,r_cut:f32,r_out:f32,segs:u64) -> bloodshot.MeshId {
     let m = bloodshot.Mesh3D {}
-    let radii = [r_cut,r_cut+4.0,r_cut+14.0,r_out]
+    let radii = [r_cut,r_cut+4.0,r_cut+16.0,r_out]
     for j in 0..radii.len {
         let rad = radii[j]
         for i in 0..(segs+1) {
@@ -58,7 +57,7 @@ priv fn build_lawn_ring(mut g:bloodshot.Geometry3D,r_cut:f32,r_out:f32,segs:u64)
             let a = std.f32.TAU*u
             let x = std.f32.cos(a)*rad
             let z = std.f32.sin(a)*rad
-            let lift = if j>=2 { 0.08*std.f32.sin(a*5.0)+0.06*std.f32.cos(a*3.0) } else { 0.0 }
+            let lift = if j>=2 { 0.14*std.f32.sin(a*5.0)+0.10*std.f32.cos(a*3.0) } else { 0.0 }
             m.vertex(v(x,lift,z),up(),x*0.065,z*0.065)
             if i>0 && j>0 {
                 let b = m.positions.len()-1
@@ -72,17 +71,15 @@ priv fn build_lawn_ring(mut g:bloodshot.Geometry3D,r_cut:f32,r_out:f32,segs:u64)
     g.add(move m)
 }
 
-// Half-open cylindrical shaft liner (open toward +Z) so the camera sees right inside
-// the rock/titanium tunnel as the steel ball drops past casing rings.
+// Half-open cylindrical shaft liner positioned strictly on the -Z BACK half (a in [PI, 2*PI],
+// so z = sin(a) <= 0 everywhere!) — 100% OPEN toward the +Z camera!
 priv fn build_half_tube(mut g:bloodshot.Geometry3D,r_in:f32,r_out:f32,height:f32,segs:u64) -> bloodshot.MeshId {
     let m = bloodshot.Mesh3D {}
     let y0 = -height*0.5
     let y1 = height*0.5
-    // Arc from 102 deg to 438 deg (back half open toward +Z)
-    let a0:f32 = 0.42*std.f32.PI
-    let span:f32 = 1.16*std.f32.PI
-    // Inner concave wall (facing inward)
-    let start_in = m.positions.len()
+    let a0:f32 = std.f32.PI
+    let span:f32 = std.f32.PI
+    // Inner concave wall (normal faces inward toward center axis (0, y, 0))
     for j in 0..25 {
         let fy = j.to_f32()/24.0
         let y = y0+fy*height
@@ -95,31 +92,28 @@ priv fn build_half_tube(mut g:bloodshot.Geometry3D,r_in:f32,r_out:f32,height:f32
             if i>0 && j>0 {
                 let b = m.positions.len()-1
                 let row = segs+1
-                m.triangle(b-row-1,b-row,b)
-                m.triangle(b-row-1,b,b-1)
+                m.triangle(b-row-1,b,b-row)
+                m.triangle(b-row-1,b-1,b)
             }
         }
     }
-    let _ = start_in
-    // Cut side edges sealing r_in to r_out along both vertical cut planes
+    // Cut side edges sealing r_in to r_out along z = 0 facing +Z toward the camera
     for edge in 0..2 {
-        let a = if edge==0 { a0 } else { a0+span }
-        let cx = std.f32.cos(a)
-        let cz = std.f32.sin(a)
-        let n = v(-cz,0.0,cx).mul(if edge==0 { -1.0 } else { 1.0 })
+        let sign:f32 = if edge==0 { -1.0 } else { 1.0 }
+        let n = front()
         for j in 0..25 {
             let fy = j.to_f32()/24.0
             let y = y0+fy*height
-            m.vertex(v(cx*r_in,y,cz*r_in),n,0.0,fy*height*0.18)
-            m.vertex(v(cx*r_out,y,cz*r_out),n,0.4,fy*height*0.18)
+            m.vertex(v(sign*r_in,y,0.0),n,0.0,fy*height*0.18)
+            m.vertex(v(sign*r_out,y,0.0),n,0.4,fy*height*0.18)
             if j>0 {
                 let b = m.positions.len()-1
                 if edge==0 {
-                    m.triangle(b-3,b-2,b)
-                    m.triangle(b-3,b,b-1)
-                } else {
                     m.triangle(b-3,b,b-2)
                     m.triangle(b-3,b-1,b)
+                } else {
+                    m.triangle(b-3,b-2,b)
+                    m.triangle(b-3,b,b-1)
                 }
             }
         }
@@ -136,19 +130,19 @@ priv fn build_half_tube(mut g:bloodshot.Geometry3D,r_in:f32,r_out:f32,height:f32
             if i>0 && j>0 {
                 let b = m.positions.len()-1
                 let row = segs+1
-                m.triangle(b-row-1,b,b-row)
-                m.triangle(b-row-1,b-1,b)
+                m.triangle(b-row-1,b-row,b)
+                m.triangle(b-row-1,b,b-1)
             }
         }
     }
     g.add(move m)
 }
 
-// Smooth semicircle ring collar for casing ribs inside the cutaway shaft.
+// Smooth back-half semicircle casing ring (z <= 0, 100% open toward +Z camera).
 priv fn build_half_ring(mut g:bloodshot.Geometry3D,r_in:f32,r_out:f32,thick:f32,segs:u64) -> bloodshot.MeshId {
     let m = bloodshot.Mesh3D {}
-    let a0:f32 = 0.42*std.f32.PI
-    let span:f32 = 1.16*std.f32.PI
+    let a0:f32 = std.f32.PI
+    let span:f32 = std.f32.PI
     let hy = thick*0.5
     for i in 0..(segs+1) {
         let u = i.to_f32()/segs.to_f32()
@@ -162,99 +156,205 @@ priv fn build_half_ring(mut g:bloodshot.Geometry3D,r_in:f32,r_out:f32,thick:f32,
         if i>0 {
             let b = m.positions.len()-4
             let p = b-4
-            m.triangle(p,b,b+1)
-            m.triangle(p,b+1,p+1)
-            m.triangle(p+1,b+1,b+2)
-            m.triangle(p+1,b+2,p+2)
-            m.triangle(p+3,p+2,b+2)
-            m.triangle(p+3,b+2,b+3)
-            m.triangle(p,p+3,b+3)
-            m.triangle(p,b+3,b)
+            m.triangle(p,b+1,b)
+            m.triangle(p,p+1,b+1)
+            m.triangle(p+1,b+2,b+1)
+            m.triangle(p+1,p+2,b+2)
+            m.triangle(p+3,b+2,p+2)
+            m.triangle(p+3,b+3,b+2)
+            m.triangle(p,b+3,p+3)
+            m.triangle(p,b,b+3)
         }
     }
     g.add(move m)
 }
 
-// Crisp steel ball sphere with subtle tarnish sheen.
+// Smooth full horizontal steel ring for the enclosed concrete collar bore.
+priv fn build_full_ring(mut g:bloodshot.Geometry3D,r_in:f32,r_out:f32,thick:f32,segs:u64) -> bloodshot.MeshId {
+    let m = bloodshot.Mesh3D {}
+    let hy = thick*0.5
+    for i in 0..(segs+1) {
+        let u = i.to_f32()/segs.to_f32()
+        let a = std.f32.TAU*u
+        let cx = std.f32.cos(a)
+        let cz = std.f32.sin(a)
+        m.vertex(v(cx*r_in,-hy,cz*r_in),v(-cx,0.0,-cz),u,0.0)
+        m.vertex(v(cx*r_in,hy,cz*r_in),v(-cx,0.0,-cz),u,1.0)
+        m.vertex(v(cx*r_out,hy,cz*r_out),up(),u,1.0)
+        m.vertex(v(cx*r_out,-hy,cz*r_out),up().mul(-1.0),u,0.0)
+        if i>0 {
+            let b = m.positions.len()-4
+            let p = b-4
+            m.triangle(p,b+1,b)
+            m.triangle(p,p+1,b+1)
+            m.triangle(p+1,b+2,b+1)
+            m.triangle(p+1,p+2,b+2)
+            m.triangle(p+3,b+2,p+2)
+            m.triangle(p+3,b+3,b+2)
+            m.triangle(p,b+3,p+3)
+            m.triangle(p,b,b+3)
+        }
+    }
+    g.add(move m)
+}
+
+// Crisp chrome steel sphere material.
 priv fn chrome_steel() -> bloodshot.Material3D {
     bloodshot.Material3D {
-        albedo:v(0.86,0.89,0.93),metallic:0.98,roughness:0.10,
-        grain:.Tarnish,texture_strength:0.06,texture_scale:22.0
+        albedo:v(0.88,0.91,0.95),metallic:0.98,roughness:0.08,
+        grain:.Tarnish,texture_strength:0.05,texture_scale:22.0
     }
 }
 
 priv fn dark_casing() -> bloodshot.Material3D {
     bloodshot.Material3D {
-        albedo:v(0.22,0.25,0.29),metallic:0.86,roughness:0.34,
-        grain:.Tarnish,texture_strength:0.14,texture_scale:14.0
+        albedo:v(0.18,0.21,0.26),metallic:0.88,roughness:0.32,
+        grain:.Tarnish,texture_strength:0.12,texture_scale:14.0
     }
 }
 
-// Load MakeHuman hm08 full body + articulated left hand + shoes + casual suit.
+// Subtle smooth shoulder bend applied identically to both skin and clothing so the right arm
+// relaxes naturally beside the hip while the left arm reaches cleanly toward the bore rim.
+priv fn pose_body_pt(p:bloodshot.V3) -> bloodshot.V3 {
+    let q = p
+    // Right arm (p.x < -1.65, p.y in [-0.5, 5.4]): relax downward beside hip around right shoulder (-1.75, 4.9, 0.0)
+    if p.x < -1.65 && p.y > -0.5 && p.y < 5.5 {
+        let w = ramp(-p.x,1.65,2.45)*ramp(p.y,-0.5,0.6)*(1.0-ramp(p.y,4.8,5.5))
+        let piv = v(-1.75,4.9,0.0)
+        let d = p.sub(piv)
+        let rot = spin(zero(),0.48*w).vector(d)
+        q = piv.add(rot)
+    }
+    q
+}
+
+// Build clothing mesh (shifted slightly outward along vertex normals to guarantee zero skin poke-through).
+priv fn clean_garment(mut g:bloodshot.Geometry3D,dir:str,name:str,ground:f32,inflate:f32) -> Garment needs { std.sys.Fs } fails { bloodshot.Error } {
+    let src = surface("$dir/$name.json")?
+    let pts:Vec<bloodshot.V3> = []
+    for row in src.p {
+        let raw = xyz(row)
+        let posed = pose_body_pt(raw)
+        pts.push(v(posed.x,posed.y-ground,posed.z-0.8))
+    }
+    let m = indexed(src,pts,false,100.0)
+    if inflate>0.0 {
+        for i in 0..m.positions.len() {
+            m.positions[i] = m.positions[i].add(m.normals[i].mul(inflate))
+        }
+    }
+    Garment { id:g.add(move m),cloth:picture(mut g,"$dir/clothes/$name/${name}_diffuse.png")? }
+}
+
+// Build skin body mesh strictly KEEPING head, neck, both hands/wrists, and ankles — hiding interior
+// chest/torso/thigh/shin triangles that sit underneath male_casualsuit01 so zero skin ever pokes through!
+priv fn clean_body_mesh(src:Surface,ground:f32) -> bloodshot.Mesh3D {
+    let pts:Vec<bloodshot.V3> = []
+    for row in src.p {
+        let raw = xyz(row)
+        let posed = pose_body_pt(raw)
+        pts.push(v(posed.x,posed.y-ground,posed.z-0.8))
+    }
+    let mesh = bloodshot.Mesh3D {}
+    let ids = Vec.filled<u64>(src.uv.len()+src.p.len(),0u64)
+    for face in src.f {
+        let keep = true
+        let any_exposed = false
+        for k in 0..(face.len()/2) {
+            let raw = xyz(src.p[face[2*k]])
+            // Keep head/neck (y >= 5.25), hands (|x| >= 3.60), ankles (y <= -7.35)
+            if raw.y>=5.25 || raw.x>=3.60 || raw.x<= -3.60 || raw.y<= -7.35 {
+                any_exposed = true
+            }
+        }
+        if !any_exposed { keep = false }
+        if !keep { continue }
+        let first = 0u64
+        let last = 0u64
+        for k in 0..(face.len()/2) {
+            let j = face[k*2+1]
+            if ids[j]==0 {
+                mesh.vertex(pts[face[2*k]],up(),src.uv[j][0],src.uv[j][1])
+                ids[j] = mesh.positions.len()
+            }
+            let n = ids[j]-1
+            if k==0 { first = n }
+            if k>1 { mesh.triangle(first,last,n) }
+            last = n
+        }
+    }
+    bloodshot.mesh_recompute_normals(mut mesh)
+    mesh
+}
+
+// Subtle dark sculpted hair cap on MakeHuman hm08 skull so the head silhouette reads naturally.
+priv fn build_hair_cap(mut g:bloodshot.Geometry3D,ground:f32) -> bloodshot.MeshId {
+    let m = bloodshot.Mesh3D.sphere(1.0,4)
+    for i in 0..m.positions.len() {
+        let p = m.positions[i]
+        // Slightly flatter back, higher crown, cropped above brow/ears (y < -0.15 tucked inward)
+        let crop = if p.y < -0.18 && p.z > 0.0 { 0.86 } else { 1.0 }
+        let x = p.x * 0.86 * crop
+        let y = (p.y * 1.02 + 0.08) * crop
+        let z = p.z * 0.96 * crop
+        m.positions[i] = v(x,y + (7.62 - ground),z - 0.56)
+    }
+    bloodshot.mesh_recompute_normals(mut m)
+    g.add(move m)
+}
+
+// Load clean MakeHuman hm08 person with zero skin poke-through + relaxed pose.
 priv struct Person {
     skin_tex:bloodshot.Map3D,
+    weave:bloodshot.Map3D,
     body_id:bloodshot.MeshId,
-    suit:Suit,
+    suit:Garment,
     shoes:Garment,
-    hand:Hand,
-    sleeve_id:bloodshot.MeshId,
+    hair_id:bloodshot.MeshId,
 }
 
 priv fn build_person(mut g:bloodshot.Geometry3D) -> Person needs { std.sys.Fs } fails { bloodshot.Error } {
     let dir = "assets/makehuman"
     let base_src = surface("$dir/base.json")?
-    let bones = skeleton(dir)?
     let skin_tex = picture(mut g,"$dir/skin.png")?
     let weave = picture(mut g,"assets/polyhaven/denim_fabric/denim_fabric_nor_gl_2k.jpg")?
-    // Ground shoes04 bottom (-8.1996) exactly at y = 0.0
-    let ground:f32 = -8.1996
-    let body_mesh = clothed_body(base_src,bones,.Grip,0.82,ground,0.0)
-    let body_id = g.add(move body_mesh)
-    let shoes = clothing(mut g,dir,"shoes04",ground,100.0,0.0)?
-    let suit = trousers(mut g,weave,dir,"male_casualsuit01",ground,100.0,0.0)?
-    // Articulated left hand for crisp fingertip pinch-to-open release insert
-    let hand = articulation(mut g,base_src,bones,.Pinch,v(0.0,0.56,-0.55),0.56,0.48,zero())?
-    // Simple cylindrical cuff/forearm continuation behind wrist so close-up never shows floating stump
-    let sleeve_id = g.add(bloodshot.Mesh3D.lathe([prof(0.0,-3.2),prof(0.68,-3.2),prof(0.62,0.0),prof(0.0,0.0)],32))
-    Person { skin_tex,body_id,suit,shoes,hand,sleeve_id }
+    // Ground shoes04 bottom (-8.1996) flush onto concrete apron top (0.04 -> offset = -8.2396)
+    let ground:f32 = -8.2396
+    let body_id = g.add(clean_body_mesh(base_src,ground))
+    let shoes = clean_garment(mut g,dir,"shoes04",ground,0.0)?
+    let suit = clean_garment(mut g,dir,"male_casualsuit01",ground,0.08)?
+    let hair_id = build_hair_cap(mut g,ground)
+    Person { skin_tex,weave,body_id,suit,shoes,hair_id }
 }
 
 priv fn place_person(p:Person,mut s:bloodshot.Scene3D,xf:bloodshot.Transform3D) {
-    // Full clothed person grounded firmly on concrete collar at y=0
-    s.instance(p.shoes.id,xf,bloodshot.Material3D { albedo:white(),albedo_map:p.shoes.cloth,roughness:0.41 })
-    s.dynamic_instance(p.suit.patch,p.suit.bend,0u64,xf,
-        bloodshot.Material3D { albedo:white(),albedo_map:p.suit.map,normal_map:p.suit.weave,normal_strength:0.39,
-            roughness:0.78,grain:.WeaveTwill,texture_strength:0.34,texture_scale:186.0 })
-    s.instance(p.body_id,xf,bloodshot.Material3D { albedo:v(0.96,0.92,0.89),albedo_map:p.skin_tex,
-        roughness:0.50,subsurface:0.16,subsurface_radius:v(0.014,0.006,0.003),diffuse_roughness:0.30 })
+    s.instance(p.shoes.id,xf,bloodshot.Material3D { albedo:white(),albedo_map:p.shoes.cloth,roughness:0.38 })
+    s.instance(p.suit.id,xf,bloodshot.Material3D { albedo:white(),albedo_map:p.suit.cloth,normal_map:p.weave,
+        normal_strength:0.42,roughness:0.78,grain:.WeaveTwill,texture_strength:0.32,texture_scale:186.0 })
+    s.instance(p.body_id,xf,bloodshot.Material3D { albedo:v(0.96,0.91,0.87),albedo_map:p.skin_tex,
+        roughness:0.49,subsurface:0.16,subsurface_radius:v(0.014,0.006,0.003),diffuse_roughness:0.30 })
+    s.instance(p.hair_id,xf,bloodshot.Material3D { albedo:v(0.045,0.032,0.025),roughness:0.82 })
 }
 
 // Smooth PREM-inspired depth fraction u in [0, 1] -> vertical position factor in [+1, -1].
-// Compared to pure cos(pi*s), this accelerates slightly faster through the dense mantle/core
-// (matching Klotz 2015's 38m11s vs 42m12s uniform Earth curve).
 priv fn prem_pos(s:f32) -> f32 {
     let u = sat(s)
     let c = std.f32.cos(std.f32.PI*u)
-    // Add slight inward bulge near u=0.5 (higher speed through center)
     let steep = c - 0.14*std.f32.sin(2.0*std.f32.PI*u)
-    let clamped = std.num.max<f32>(-1.0,std.num.min<f32>(1.0,steep))
-    clamped
+    std.num.max<f32>(-1.0,std.num.min<f32>(1.0,steep))
 }
 
-// Speed in km/s (peaks at 9.9 km/s at center s=0.5, 0 at both poles)
 priv fn prem_speed_kms(s:f32) -> f32 {
     let u = sat(s)
     let w = std.f32.sin(std.f32.PI*u)
     9.9*std.f32.pow(w,0.84)
 }
 
-// Relative gravity strength g(r)/g0 (PREM shape: peaks ~1.09 near |y|=0.54 core-mantle boundary, 0 at center)
 priv fn prem_g(y_norm:f32) -> f32 {
     let r = std.f32.abs(y_norm)
     if r<=0.545 { 1.09*(r/0.545) } else { 1.09 - 0.09*((r-0.545)/0.455) }
 }
 
-// Build foreground grass tuft scatter around the concrete collar rim
 priv fn grass_ring(q:Solids,mut s:bloodshot.Scene3D,tuft:Prop,r_min:f32,r_max:f32,count:u64) {
     let _ = q
     for i in 0..count {
@@ -262,20 +362,18 @@ priv fn grass_ring(q:Solids,mut s:bloodshot.Scene3D,tuft:Prop,r_min:f32,r_max:f3
         let f = (i.to_f32()+0.5)/count.to_f32()
         let rad = r_min+(r_max-r_min)*std.f32.sqrt(f)
         let p = v(std.f32.cos(a)*rad,0.0,std.f32.sin(a)*rad)
-        let sc = 0.72+0.55*rand(i*37)
-        place(tuft,mut s,at(p).yaw(rand(i*19)*std.f32.TAU).scaled(sc,sc*1.1,sc),surface_paint(tuft,v(0.82,0.95,0.70),0.56))
+        let sc = 0.78+0.55*rand(i*37)
+        place(tuft,mut s,at(p).yaw(rand(i*19)*std.f32.TAU).scaled(sc,sc*1.15,sc),surface_paint(tuft,v(0.76,0.92,0.62),0.58))
     }
 }
 
-// Upright +Z-facing brass speedometer dial + red needle so eye-level horizontal shots read clearly.
+// Upright +Z-facing brass speedometer dial + red needle (readable straight-on at eye level).
 priv fn front_gauge(q:Solids,mut s:bloodshot.Scene3D,p:bloodshot.V3,r:f32,speed_kms:f32,max_kms:f32) {
     let ink = matte(v(0.012,0.018,0.028))
     let face_m = bloodshot.Material3D { albedo:v(0.90,0.88,0.78),roughness:0.62 }
     let base_xf = at(p).pitch(std.f32.PI*0.5)
-    // Outer brass bezel & cream dial face
     s.instance(q.rod,base_xf.scaled(r,0.12*r,r),brass())
     s.instance(q.rod,base_xf.compose(at(v(0.0,0.068*r,0.0))).scaled(0.90*r,0.02*r,0.90*r),face_m)
-    // Tick marks spanning -125 deg to +125 deg around front Z axis
     for i in 0..21 {
         let f = i.to_f32()/20.0
         let a = (f-0.5)*4.36
@@ -285,16 +383,10 @@ priv fn front_gauge(q:Solids,mut s:bloodshot.Scene3D,p:bloodshot.V3,r:f32,speed_
         let tick_c = if i>=16 { hot(v(1.6,0.22,0.08)) } else { ink }
         s.instance(q.box,at(tp).rotated_about(front(),-a).scaled(0.022*r,r*h,0.015*r),tick_c)
     }
-    // Live red glowing needle sweeping smoothly with speed_kms
     let u = sat(speed_kms/max_kms)
     let a = (u-0.5)*4.36
     let d = v(std.f32.sin(a),std.f32.cos(a),0.0)
     let hub = p.add(front().mul(0.105*r))
     bar(q,mut s,hub.sub(d.mul(0.14*r)),hub.add(d.mul(0.68*r)),0.026*r,v(2.4,0.18,0.06),true)
     s.instance(q.orb,size(hub.add(front().mul(0.02*r)),0.095*r),brass())
-    // Bottom digital integer speed readout (e.g. 0..9 km/s) facing +Z
-    let tens = (speed_kms.to_u64())%10u64
-    let dec = ((speed_kms*10.0).to_u64())%10u64
-    let _ = tens
-    let _ = dec
 }
