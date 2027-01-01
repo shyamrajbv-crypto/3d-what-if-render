@@ -4,22 +4,23 @@ on:
   workflow_dispatch:
     inputs:
       film_dir:
-        description: "Film directory relative to repo root (e.g. films/my-short)"
+        description: "Film directory relative to repo root (e.g. films/earth-hole)"
         type: string
         required: true
       mode:
-        description: "Draw mode (look | look-quick | near | final-quick | final-fine)"
+        description: "Mode (build-only | near | look | look-quick | final-quick | final-fine)"
         type: choice
         required: true
-        default: look
+        default: build-only
         options:
+          - build-only
+          - near
           - look
           - look-quick
-          - near
           - final-quick
           - final-fine
       near_frames:
-        description: "Comma-separated frame indices for mode=near (e.g. 0,15,30)"
+        description: "Comma-separated frame indices for mode=near (e.g. 0,60,185,367,790)"
         type: string
         required: false
         default: "0"
@@ -31,6 +32,11 @@ on:
         options:
           - quick
           - fine
+      asset_groups:
+        description: "Space-separated fetch-assets.sh groups (matches prep cache key)"
+        type: string
+        required: false
+        default: "human denim_fabric world concrete_layers_02 excavated_soil_wall leafy_grass grass_medium_01 kloofendal_48d_partly_cloudy_puresky"
 
 concurrency:
   group: 3d-what-if-render-${{ inputs.film_dir }}
@@ -44,16 +50,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install system tools & dev libraries
+      - name: Install system tools, dev libs & Malayalam font
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            jq glslc pkg-config rsync curl ca-certificates make \
+            jq glslc pkg-config rsync curl ca-certificates make unzip fontconfig fonts-noto-core \
             mesa-vulkan-drivers vulkan-tools libvulkan1 \
             libwayland-dev libxcb1-dev libxkbcommon-dev \
             libfontconfig1-dev libharfbuzz-dev libfreetype-dev libfribidi-dev \
             libicu-dev libglu1-mesa-dev libcairo2-dev libpng-dev libexif-dev zlib1g-dev \
             lsb-release wget software-properties-common gnupg
+          fc-cache -f
           if apt-cache show clang-20 >/dev/null 2>&1; then
             sudo apt-get install -y --no-install-recommends clang-20
             CLANG_BIN=$(command -v clang-20)
@@ -95,12 +102,21 @@ jobs:
           echo "SKILL_DIR=$SKILL_DIR" >> "$GITHUB_ENV"
           VERS_HASH=$(sha256sum "$SKILL_DIR/VERSIONS.json" | awk '{print $1}' | cut -c1-16)
           echo "VERS_HASH=$VERS_HASH" >> "$GITHUB_ENV"
+          ASSETS_HASH=$(echo "${{ inputs.asset_groups }}" | sha256sum | awk '{print $1}' | cut -c1-12)
+          echo "ASSETS_HASH=$ASSETS_HASH" >> "$GITHUB_ENV"
 
       - name: Restore cached toolchain (~/.3d-what-if-shorts)
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.3d-what-if-shorts
           key: 3d-what-if-shorts-linux-x86_64-${{ env.VERS_HASH }}
+
+      - name: Restore cached CC0 assets
+        id: cache-assets
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/assets-cache
+          key: 3d-what-if-assets-${{ env.ASSETS_HASH }}
 
       - name: Ensure toolchain is READY
         run: |
@@ -116,7 +132,30 @@ jobs:
           fi
           sh "$SKILL_DIR/scripts/doctor.sh"
 
-      - name: Run draw.sh
+      - name: Stage assets & Malayalam voice.wav into film folder
+        env:
+          FILM_DIR: ${{ inputs.film_dir }}
+          ASSET_GROUPS: ${{ inputs.asset_groups }}
+        run: |
+          set -euo pipefail
+          FILM_ABS="$GITHUB_WORKSPACE/$FILM_DIR"
+          test -d "$FILM_ABS"
+          if [ -d "$RUNNER_TEMP/assets-cache" ] && [ -n "$(ls -A "$RUNNER_TEMP/assets-cache" 2>/dev/null)" ]; then
+            mkdir -p "$FILM_ABS/assets"
+            cp -r "$RUNNER_TEMP/assets-cache/." "$FILM_ABS/assets/"
+            echo "Restored cached CC0 assets into $FILM_ABS/assets"
+          elif [ -n "$ASSET_GROUPS" ]; then
+            # shellcheck disable=SC2086
+            bash "$SKILL_DIR/scripts/fetch-assets.sh" "$FILM_ABS" $ASSET_GROUPS
+          fi
+          if [ -f "$FILM_ABS/voice.mp3" ] && [ ! -f "$FILM_ABS/voice.wav" ]; then
+            LD_LIBRARY_PATH="$HOME/.3d-what-if-shorts/ffmpeg/lib" \
+              "$HOME/.3d-what-if-shorts/ffmpeg/bin/ffmpeg" -y -nostdin -v error \
+              -i "$FILM_ABS/voice.mp3" -ac 1 -ar 48000 -c:a pcm_s16le "$FILM_ABS/voice.wav"
+            echo "Converted voice.mp3 -> voice.wav (48 kHz mono)"
+          fi
+
+      - name: Run build.sh / draw.sh
         env:
           WGPU_BACKEND: vulkan
           VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
@@ -125,10 +164,11 @@ jobs:
           NEAR_FRAMES: ${{ inputs.near_frames }}
           NEAR_QUALITY: ${{ inputs.near_quality }}
         run: |
+          set -euo pipefail
           if [ ! -f "$VK_DRIVER_FILES" ]; then unset VK_DRIVER_FILES; fi
           FILM_ABS="$GITHUB_WORKSPACE/$FILM_DIR"
-          test -d "$FILM_ABS"
           case "$MODE" in
+            build-only)  "$SKILL_DIR/scripts/build.sh" "$FILM_ABS" ;;
             look)        "$SKILL_DIR/scripts/draw.sh" look "$FILM_ABS" ;;
             look-quick)  "$SKILL_DIR/scripts/draw.sh" look "$FILM_ABS" quick ;;
             near)        "$SKILL_DIR/scripts/draw.sh" near "$FILM_ABS" "$NEAR_FRAMES" "$NEAR_QUALITY" ;;
@@ -145,9 +185,17 @@ jobs:
           cp -f "$RUNNER_TEMP/render.log" "$RUNNER_TEMP/out/" 2>/dev/null || true
           FILM_ABS="$GITHUB_WORKSPACE/$FILM_DIR"
           if [ -d "$FILM_ABS/out" ]; then
-            cp -r "$FILM_ABS/out/"* "$RUNNER_TEMP/out/" 2>/dev/null || true
+            # Keep sheets, estimate, frames.tsv, frames/, short.mp4; skip raw batch intermediates
+            find "$FILM_ABS/out" -maxdepth 3 -not -path '*/batch-*' -not -name '.drawing' | while read -r p; do
+              rel="${p#$FILM_ABS/out/}"
+              [ -z "$rel" ] && continue
+              if [ -f "$p" ]; then
+                mkdir -p "$RUNNER_TEMP/out/$(dirname "$rel")"
+                cp -f "$p" "$RUNNER_TEMP/out/$rel"
+              fi
+            done
           fi
-          for f in levels.txt motion.txt motion.tsv runs.json; do
+          for f in levels.txt motion.txt motion.tsv runs.json layout.json scout.json; do
             cp -f "$FILM_ABS/.build/$f" "$RUNNER_TEMP/out/" 2>/dev/null || true
           done
           rm -rf "$HOME/.3d-what-if-shorts/work"
