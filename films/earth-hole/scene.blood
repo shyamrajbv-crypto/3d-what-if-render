@@ -56,8 +56,8 @@ priv fn construct(mut g:bloodshot.Geometry3D,move cues:Vec<Line>,offset:i64) -> 
         full_ring_id:build_full_ring(mut g,2.60,2.82,0.30,64u64),
         shaft_id:build_half_tube(mut g,2.95,4.6,82.0,48u64),
         ring_id:build_half_ring(mut g,2.78,3.06,0.34,48u64),
-        earth_shaft_id:build_half_tube(mut g,1.05,1.35,44.4,36u64),
-        earth_ring_id:build_half_ring(mut g,0.96,1.14,0.18,36u64),
+        earth_shaft_id:build_half_tube(mut g,1.38,2.08,44.6,36u64),
+        earth_ring_id:build_half_ring(mut g,1.22,1.52,0.22,36u64),
         earth,
         person,
         cues:move cues,
@@ -106,7 +106,7 @@ priv fn shot3_ball_y(t:f32) -> f32 {
     } else if t<39.35 {
         4.4 + 0.22*std.f32.sin(std.f32.PI*ramp(t,38.65,39.35))
     } else {
-        4.4 - 16.5*sq(t-39.35)
+        4.4 - 4.8*sq(t-39.35)
     }
 }
 
@@ -144,9 +144,10 @@ priv fn lens(k:u64,t:f32) -> bloodshot.Camera3D {
             let u = ramp(t,3.8,6.12)
             follow(a,zoom(11.5,7.2,u),0.32-0.28*u,0.16-0.06*u,a,0.0025)
         } else {
-            // Chase falling ball past concrete rim straight down into the open bore
+            // Steep overhead look straight down into the open bore chasing the falling steel ball (never behind wall!)
             let u = ramp(t,6.12,9.67)
-            follow(a,zoom(7.8,14.2,u),0.08+0.36*u,0.32+0.44*u,a,0.002)
+            let aim = v(shot0_ball_x(t),std.num.max<f32>(-2.5,shot0_ball_y(t)*0.45),0.0)
+            follow(aim,zoom(6.8,10.5,u),0.08+0.16*u,1.18+0.18*u,aim,0.002)
         }
     } else if k==1 {
         // Unobstructed +Z view straight into the open -Z cutaway rock/soil shaft!
@@ -156,33 +157,35 @@ priv fn lens(k:u64,t:f32) -> bloodshot.Camera3D {
         let el = 0.06 + 0.14*std.f32.sin(u*std.f32.PI)
         follow(a,width,az,el,a,0.0018)
     } else if k==2 {
-        // Wide NASA cutaway Earth -> punchy core dive -> tight center pass (fixes 4.13s gap!) -> pullback
+        // Wide NASA cutaway Earth centered -> punchy core dive -> tight 9.9 km/s center pass -> pullback
         let u = ramp(t,17.67,33.17)
         let width = if t<21.5 {
-            zoom(62.0,34.0,ramp(t,17.67,21.5))
+            zoom(46.0,30.0,ramp(t,17.67,21.5))
         } else if t<26.0 {
-            zoom(34.0,15.5,ramp(t,21.5,26.0))
+            zoom(30.0,14.5,ramp(t,21.5,26.0))
         } else if t<28.4 {
-            zoom(15.5,8.2,ramp(t,26.0,28.4))
+            zoom(14.5,8.2,ramp(t,26.0,28.4))
         } else if t<30.6 {
-            zoom(8.2,19.5,whip(t,29.5,1.0))
+            zoom(8.2,18.5,whip(t,29.5,1.0))
         } else {
-            zoom(19.5,36.0,ramp(t,30.6,33.17))
+            zoom(18.5,34.0,ramp(t,30.6,33.17))
         }
-        let az = -0.44 + 0.88*u
-        let el = 0.12 - 0.24*std.f32.sin(u*std.f32.PI)
-        follow(a,width,az,el,a,0.0015)
+        let az = -0.34 + 0.68*u
+        let el = 0.08 - 0.14*std.f32.sin(u*std.f32.PI)
+        let aim = mix(v(0.0,0.0,1.6),v(0.0,shot2_ball_y(t),1.85),ramp(t,18.5,22.0))
+        follow(aim,width,az,el,aim,0.0015)
     } else {
         if t<36.20 {
             // Inside open -Z cutaway shaft ascending toward surface!
             let u = ramp(t,33.17,36.20)
             follow(a,zoom(16.0,12.5,u),0.26-0.52*u,0.08+0.12*u,a,0.002)
         } else {
-            // Above ground watching far-side collar + BOTH pedestal dials + apex v=0 + plunge back!
+            // Above ground watching far-side collar + BOTH pedestal dials + apex v=0 + steep plunge look down hole!
             let u = ramp(t,36.20,43.00)
-            let w = if t<39.2 { zoom(18.5,14.5,whip(t,38.8,0.8)) } else { zoom(14.5,20.5,ramp(t,39.2,43.0)) }
-            let aim = v(1.6,std.num.max<f32>(1.6,shot3_ball_y(t)*0.72),0.0)
-            follow(aim,w,0.22-0.46*u,0.26+0.16*u,aim,0.002)
+            let w = if t<39.2 { zoom(18.5,14.5,whip(t,38.8,0.8)) } else { zoom(14.5,16.5,ramp(t,39.2,43.0)) }
+            let aim = if t<39.8 { v(1.6,std.num.max<f32>(1.6,shot3_ball_y(t)*0.72),0.0) } else { v(0.8,0.8,0.0) }
+            let el = if t<39.8 { 0.26+0.14*u } else { 0.72+0.48*ramp(t,39.8,42.5) }
+            follow(aim,w,0.22-0.42*u,el,aim,0.002)
         }
     }
 }
@@ -306,6 +309,14 @@ priv fn paint_shaft(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32,ascending:bool) 
 
 priv fn paint_earth(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32) {
     let q = r.q
+    // Deep space backdrop & crisp pinpoint starfield behind cutaway Earth
+    cuboid(q,mut s,v(0.0,0.0,-44.0),v(220.0,220.0,2.0),matte(v(0.006,0.010,0.022)))
+    for i in 0..48 {
+        let sx = (rand(i*31)-0.5)*110.0
+        let sy = (rand(i*47)-0.5)*140.0
+        let sr = 0.08+0.14*rand(i*13)
+        s.instance(q.bead,size(v(sx,sy,-41.5),sr),hot(v(1.2,1.25,1.45).mul(0.5+0.8*rand(i*7))))
+    }
     s.area_light(q.card,v(42.0,28.0,46.0),zero(),up(),24.0,24.0,v(920.0,880.0,835.0))
     s.area_light(q.card,v(-36.0,-14.0,28.0),zero(),up(),18.0,18.0,v(120.0,175.0,260.0))
 
@@ -321,40 +332,42 @@ priv fn paint_earth(r:Rig,mut s:bloodshot.Scene3D,t:f32,end:f32) {
         air_rim(r.earth,mut s,zero(),22.0,cam2,0.72)
     }
 
-    // Open -Z pole-to-pole titanium cutaway shaft sitting slightly proud of cutaway wall so ZERO wall blocks the ball!
-    s.instance(r.earth_shaft_id,at(v(0.0,0.0,0.45)),dark_casing())
+    // Open -Z pole-to-pole dark titanium cutaway shaft pushed proud to z=+1.85 so Perlin magma bump (<=1.5) NEVER hides it!
+    let sz:f32 = 1.85
+    s.instance(r.earth_shaft_id,at(v(0.0,0.0,sz)),dark_casing())
     for i in 0..17 {
         let ry = -20.0 + 2.5*i.to_f32()
         let heat = std.f32.exp(-2.8*sq(ry/22.0))
-        let ring_m = lit_surface(r.lamp,dark_casing(),mix(v(0.18,0.68,1.25),v(2.6,0.92,0.20),heat))
-        s.instance(r.earth_ring_id,at(v(0.0,ry,0.45)),ring_m)
+        let ring_m = lit_surface(r.lamp,dark_casing(),mix(v(0.18,0.68,1.25),v(2.4,0.86,0.18),heat))
+        s.instance(r.earth_ring_id,at(v(0.0,ry,sz)),ring_m)
     }
 
-    // Gleaming chrome steel ball + crisp cyan/gold halo clearly unobstructed at z = 0.72!
-    let ball_r:f32 = 0.66
-    s.moving_instance(q.orb,size(v(0.0,by0,0.72),ball_r),size(v(0.0,by1,0.72),ball_r),chrome_steel())
-    s.instance(q.wire,at(v(0.0,by0,0.72)).pitch(std.f32.PI*0.5).scaled(1.08,1.08,1.0),
-        hot(mix(v(0.32,1.0,2.1),v(3.2,1.45,0.28),core_pulse)))
+    // Gleaming chrome steel ball + crisp cyan/gold halo clearly unobstructed at z = sz + 0.15!
+    let ball_r:f32 = 0.78
+    let bz:f32 = sz + 0.15
+    s.moving_instance(q.orb,size(v(0.0,by0,bz),ball_r),size(v(0.0,by1,bz),ball_r),chrome_steel())
+    s.instance(q.wire,at(v(0.0,by0,bz)).pitch(std.f32.PI*0.5).scaled(1.18,1.18,1.0),
+        hot(mix(v(0.32,1.0,2.2),v(3.2,1.45,0.28),core_pulse)))
 
     // Live gravity-force arrow (grows entering outer core ~1.09g, vanishes at r=0, flips above center!)
     let g_mag = prem_g(y_norm)
     if g_mag>0.06 {
         let dir_y:f32 = if y_norm>=0.0 { -1.0 } else { 1.0 }
-        let arrow_len = 4.6*g_mag
-        let ax:f32 = 2.35
-        bar(q,mut s,v(ax,by0,1.1),v(ax,by0+dir_y*arrow_len,1.1),0.14,
+        let arrow_len = 4.8*g_mag
+        let ax:f32 = 2.65
+        bar(q,mut s,v(ax,by0,bz+0.4),v(ax,by0+dir_y*arrow_len,bz+0.4),0.15,
             mix(v(0.25,1.65,0.72),v(2.6,0.48,0.10),ramp(g_mag,0.7,1.09)),true)
     } else {
-        s.instance(q.wire,at(v(0.0,0.0,1.0)).scaled(2.2,2.2,2.2),hot(v(0.45,2.4,1.8)))
+        s.instance(q.wire,at(v(0.0,0.0,bz+0.3)).scaled(2.4,2.4,2.4),hot(v(0.45,2.4,1.8)))
     }
 
     if core_pulse>0.2 {
-        scatter_arc(q,mut s,v(0.0,by0,0.6),t-26.2,end-t,2.4,true,14u64)
+        scatter_arc(q,mut s,v(0.0,by0,sz),t-26.2,end-t,2.4,true,14u64)
     }
 
     // Upright +Z brass speed gauge tracking 0 -> 9.9 km/s cleanly beside the shaft
     let speed_kms = prem_speed_kms(s0)
-    front_gauge(q,mut s,v(4.8,by0+0.6,2.2),1.38,speed_kms,10.0)
+    front_gauge(q,mut s,v(5.0,by0+0.6,bz+1.2),1.45,speed_kms,10.0)
 }
 
 priv fn paint(r:Rig,mut s:bloodshot.Scene3D,k:u64,t:f32,end:f32) {

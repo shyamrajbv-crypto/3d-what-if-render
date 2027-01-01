@@ -213,20 +213,8 @@ priv fn dark_casing() -> bloodshot.Material3D {
     }
 }
 
-// Subtle smooth shoulder bend applied identically to both skin and clothing so the right arm
-// relaxes naturally beside the hip while the left arm reaches cleanly toward the bore rim.
-priv fn pose_body_pt(p:bloodshot.V3) -> bloodshot.V3 {
-    let q = p
-    // Right arm (p.x < -1.65, p.y in [-0.5, 5.4]): relax downward beside hip around right shoulder (-1.75, 4.9, 0.0)
-    if p.x < -1.65 && p.y > -0.5 && p.y < 5.5 {
-        let w = ramp(-p.x,1.65,2.45)*ramp(p.y,-0.5,0.6)*(1.0-ramp(p.y,4.8,5.5))
-        let piv = v(-1.75,4.9,0.0)
-        let d = p.sub(piv)
-        let rot = spin(zero(),0.48*w).vector(d)
-        q = piv.add(rot)
-    }
-    q
-}
+// Keep MakeHuman in its factory-fitted symmetrical stance so sleeves always wrap cleanly around wrists.
+priv fn pose_body_pt(p:bloodshot.V3) -> bloodshot.V3 { p }
 
 // Build clothing mesh (shifted slightly outward along vertex normals to guarantee zero skin poke-through).
 priv fn clean_garment(mut g:bloodshot.Geometry3D,dir:str,name:str,ground:f32,inflate:f32) -> Garment needs { std.sys.Fs } fails { bloodshot.Error } {
@@ -262,8 +250,8 @@ priv fn clean_body_mesh(src:Surface,ground:f32) -> bloodshot.Mesh3D {
         let any_exposed = false
         for k in 0..(face.len()/2) {
             let raw = xyz(src.p[face[2*k]])
-            // Keep head/neck (y >= 5.25), hands (|x| >= 3.60), ankles (y <= -7.35)
-            if raw.y>=5.25 || raw.x>=3.60 || raw.x<= -3.60 || raw.y<= -7.35 {
+            // Keep head/neck (y >= 5.25) and both hands (|x| >= 3.60); hide torso/legs/ankles covered by suit & shoes
+            if raw.y>=5.25 || raw.x>=3.60 || raw.x<= -3.60 {
                 any_exposed = true
             }
         }
@@ -294,10 +282,10 @@ priv fn build_hair_cap(mut g:bloodshot.Geometry3D,ground:f32) -> bloodshot.MeshI
         let p = m.positions[i]
         // Slightly flatter back, higher crown, cropped above brow/ears (y < -0.15 tucked inward)
         let crop = if p.y < -0.18 && p.z > 0.0 { 0.86 } else { 1.0 }
-        let x = p.x * 0.86 * crop
-        let y = (p.y * 1.02 + 0.08) * crop
-        let z = p.z * 0.96 * crop
-        m.positions[i] = v(x,y + (7.62 - ground),z - 0.56)
+        let x = p.x * 0.90 * crop
+        let y = (p.y * 1.06 + 0.14) * crop
+        let z = p.z * 1.00 * crop
+        m.positions[i] = v(x,y + (7.66 - ground),z - 0.52)
     }
     bloodshot.mesh_recompute_normals(mut m)
     g.add(move m)
