@@ -1,0 +1,417 @@
+name: Render Film (Parallel Matrix)
+
+on:
+  workflow_dispatch:
+    inputs:
+      film_dir:
+        description: "Film directory relative to repo root (e.g. films/earth-hole)"
+        type: string
+        required: true
+      mode:
+        description: "Mode (near | look-quick | final-quick | final-fine)"
+        type: choice
+        required: true
+        default: near
+        options:
+          - near
+          - look-quick
+          - final-quick
+          - final-fine
+      near_frames:
+        description: "Comma-separated frame indices for mode=near"
+        type: string
+        required: false
+        default: "0,180,368,785"
+      quality:
+        description: "Quality for mode=near (quick | fine)"
+        type: choice
+        required: false
+        default: quick
+        options:
+          - quick
+          - fine
+      shards:
+        description: "Number of parallel runner shards (1..20)"
+        type: number
+        required: false
+        default: 8
+      asset_groups:
+        description: "Space-separated fetch-assets.sh groups"
+        type: string
+        required: false
+        default: "human denim_fabric world concrete_layers_02 excavated_soil_wall leafy_grass grass_medium_01 kloofendal_48d_partly_cloudy_puresky"
+
+concurrency:
+  group: 3d-what-if-parallel-${{ inputs.film_dir }}-${{ inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      shards_json: ${{ steps.make.outputs.shards_json }}
+      size: ${{ steps.make.outputs.size }}
+      total_frames: ${{ steps.make.outputs.total_frames }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: make
+        env:
+          FILM_DIR: ${{ inputs.film_dir }}
+          MODE: ${{ inputs.mode }}
+          NEAR_FRAMES: ${{ inputs.near_frames }}
+          QUALITY: ${{ inputs.quality }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          film = json.loads((pathlib.Path(os.environ["FILM_DIR"]) / "film.json").read_text())
+          n = int(film["frames"])
+          mode = os.environ["MODE"]
+          shards = max(1, min(20, int(os.environ["SHARDS"])))
+          if mode == "near":
+              picks = [int(x.strip()) for x in os.environ["NEAR_FRAMES"].split(",") if x.strip() != ""]
+              size = "540x960" if os.environ["QUALITY"] == "quick" else "1080x1920"
+          elif mode == "look-quick":
+              picks = []
+              i = 0
+              while (i * 15 + 1) // 2 < n:
+                  picks.append((i * 15 + 1) // 2)
+                  i += 1
+              size = "540x960"
+          elif mode == "final-quick":
+              picks = list(range(n))
+              size = "540x960"
+          else:
+              picks = list(range(n))
+              size = "1080x1920"
+          shards = min(shards, max(1, len(picks)))
+          # Interleave frames evenly so heavy/light shots balance across shards
+          groups = [[] for _ in range(shards)]
+          for idx, f in enumerate(picks):
+              groups[idx % shards].append(f)
+          payload = [{"id": i, "frames": ",".join(str(x) for x in g)} for i, g in enumerate(groups) if g]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"shards_json={json.dumps(payload)}\n")
+              out.write(f"size={size}\n")
+              out.write(f"total_frames={len(picks)}\n")
+          print(f"Planned {len(picks)} frames at {size} across {len(payload)} parallel shards")
+          PY
+
+  render-shard:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.shards_json) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system tools, dev libs & Malayalam font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            jq glslc pkg-config rsync curl ca-certificates make unzip fontconfig fonts-noto-core \
+            mesa-vulkan-drivers vulkan-tools libvulkan1 \
+            libwayland-dev libxcb1-dev libxkbcommon-dev \
+            libfontconfig1-dev libharfbuzz-dev libfreetype-dev libfribidi-dev \
+            libicu-dev libglu1-mesa-dev libcairo2-dev libpng-dev libexif-dev zlib1g-dev \
+            lsb-release wget software-properties-common gnupg
+          fc-cache -f
+          if apt-cache show clang-20 >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends clang-20
+            CLANG_BIN=$(command -v clang-20)
+          else
+            sudo apt-get install -y --no-install-recommends clang-19
+            CLANG_BIN=$(command -v clang-19)
+          fi
+          echo "CC=$CLANG_BIN" >> "$GITHUB_ENV"
+          echo "BLOOD_CC=$CLANG_BIN" >> "$GITHUB_ENV"
+
+      - name: Restore runtime scripts from encrypted secrets
+        env:
+          SKILL_B64_1: ${{ secrets.SKILL_B64_1 }}
+          SKILL_B64_2: ${{ secrets.SKILL_B64_2 }}
+          SKILL_B64_3: ${{ secrets.SKILL_B64_3 }}
+        run: |
+          SKILL_DIR="$RUNNER_TEMP/skill"
+          rm -rf "$SKILL_DIR" && mkdir -p "$SKILL_DIR"
+          printf '%s%s%s' "$SKILL_B64_1" "$SKILL_B64_2" "$SKILL_B64_3" | base64 -d | tar -xzf - -C "$SKILL_DIR"
+          chmod +x "$SKILL_DIR/scripts/"*.sh
+          python3 - <<'PY' "$SKILL_DIR/scripts/checks.py"
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          old = "r'deviceType\\s*=\\s*(?:PHYSICAL_DEVICE_TYPE_)?(?:DISCRETE|INTEGRATED)_GPU'"
+          new = "r'deviceType\\s*=\\s*(?:PHYSICAL_DEVICE_TYPE_)?(?:(?:DISCRETE|INTEGRATED)_GPU|CPU)'"
+          p.write_text(s.replace(old, new, 1) if old in s else s.replace("DISCRETE|INTEGRATED)_GPU", "DISCRETE|INTEGRATED)_GPU|PHYSICAL_DEVICE_TYPE_CPU|CPU", 1))
+          PY
+          python3 - <<'PY' "$SKILL_DIR/scripts/captions_patch.py" "$SKILL_DIR/kit/captions.blood"
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[2])
+          out = []
+          for line in p.read_text().splitlines():
+              if "st.type_line(mut view,cue.label,cue.label," in line:
+                  ind = line[:len(line) - len(line.lstrip())]
+                  out += [
+                      ind + "let max_w = st.canvas.w*0.80",
+                      ind + "let w0 = style.width(cue.label)",
+                      ind + "let eff_h = if w0>max_w { height*max_w/w0 } else { height }",
+                      ind + "let eff_style = bloodshot.TypeStyle.new(eff_h*h/0.738,ui.FACE_BOLD,ui.Color.from_rgb(0xffffffu32,1.0))",
+                      ind + "let ew = eff_style.width(cue.label)",
+                      ind + "st.type_line(mut view,cue.label,cue.label,bloodshot.StyledTextSpec { x:(st.canvas.w-ew)*0.5,y:h*(y-eff_h*0.78),style:eff_style })",
+                  ]
+              else:
+                  out.append(line)
+          p.write_text("\n".join(out) + "\n")
+          PY
+          echo "SKILL_DIR=$SKILL_DIR" >> "$GITHUB_ENV"
+          echo "VERS_HASH=$(sha256sum "$SKILL_DIR/VERSIONS.json" | awk '{print $1}' | cut -c1-16)" >> "$GITHUB_ENV"
+          echo "ASSETS_HASH=$(echo "${{ inputs.asset_groups }}" | sha256sum | awk '{print $1}' | cut -c1-12)" >> "$GITHUB_ENV"
+
+      - name: Restore cached toolchain
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.3d-what-if-shorts
+          key: 3d-what-if-shorts-linux-x86_64-${{ env.VERS_HASH }}
+
+      - name: Restore cached CC0 assets
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/assets-cache
+          key: 3d-what-if-assets-${{ env.ASSETS_HASH }}
+
+      - name: Stage assets, build preview binary & render shard frames
+        env:
+          FILM_DIR: ${{ inputs.film_dir }}
+          SHARD_ID: ${{ matrix.shard.id }}
+          SHARD_FRAMES: ${{ matrix.shard.frames }}
+          SIZE: ${{ needs.plan.outputs.size }}
+          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
+        run: |
+          set -euo pipefail
+          if [ ! -f "$VK_DRIVER_FILES" ]; then unset VK_DRIVER_FILES; fi
+          FILM_ABS="$GITHUB_WORKSPACE/$FILM_DIR"
+          mkdir -p "$FILM_ABS/assets"
+          cp -r "$RUNNER_TEMP/assets-cache/." "$FILM_ABS/assets/"
+          if [ -f "$FILM_ABS/voice.mp3" ] && [ ! -f "$FILM_ABS/voice.wav" ]; then
+            LD_LIBRARY_PATH="$HOME/.3d-what-if-shorts/ffmpeg/lib" \
+              "$HOME/.3d-what-if-shorts/ffmpeg/bin/ffmpeg" -y -nostdin -v error \
+              -i "$FILM_ABS/voice.mp3" -ac 1 -ar 48000 -c:a pcm_s16le "$FILM_ABS/voice.wav"
+          fi
+          "$SKILL_DIR/scripts/build.sh" "$FILM_ABS" --preview
+          # Export film env from doctor/main.py
+          eval "$(python3 -IB "$SKILL_DIR/scripts/main.py" film-env)"
+          export BLOOD_CACHE_DIR="$FILM_ABS/.build/cache" XDG_CACHE_HOME="$FILM_ABS/.build/xdg"
+          export TMPDIR="$FILM_ABS/.build/tmp/" CLANG_MODULE_CACHE_PATH="$FILM_ABS/.build/clang"
+          export BLOODSHOT_METAL_CACHE="$FILM_ABS/.build/metal"
+          mkdir -p "$BLOOD_CACHE_DIR" "$XDG_CACHE_HOME" "$TMPDIR" "$CLANG_MODULE_CACHE_PATH" "$BLOODSHOT_METAL_CACHE"
+          export BLOODSHOT_TRACE=auto BLOODSHOT_BOUNCES=4 BLOODSHOT_ADAPTIVE_ERROR=0 BLOODSHOT_SPP=4
+          unset BLOODSHOT_DENOISE BLOODSHOT_DENOISE_AUX
+          export WGPU_BACKEND=vulkan
+          OUT="$RUNNER_TEMP/shard-out"
+          mkdir -p "$OUT/frames"
+          cd "$FILM_ABS"
+          joins=$(jq -r '.dissolves[]' film.json)
+          weight() {
+            w=8
+            for c in $joins; do
+              if (($1>=c-3 && $1<=c+3)); then w=$(($1-c+4)); fi
+            done
+          }
+          IFS=',' read -ra FRAMES <<< "$SHARD_FRAMES"
+          echo "=== Shard $SHARD_ID rendering ${#FRAMES[@]} frames at $SIZE ==="
+          : > "$OUT/timings.tsv"
+          for f in "${FRAMES[@]}"; do
+            weight "$f"
+            t0=$(python3 -c 'import time; print(time.monotonic())')
+            mkdir -p "$OUT/tmp/new"
+            ./.build/short --set offset=3 --size "$SIZE" --fps 30 --scale 2 --shutter-deg 150 --shutter-samples 1 \
+              --stills "$OUT/tmp/new" --at "f$f" --json > "$OUT/tmp/new/f$f.json" 2>> "$OUT/trace.log"
+            # OIDN CPU denoise pass
+            ffmpeg -y -nostdin -v error -i "$OUT/tmp/new/f$f.png" -frames:v 1 -pix_fmt gbrpf32le -f rawvideo - | \
+              python3 -IB "$SKILL_DIR/scripts/native.py" filter "$BLOODSHOT_OIDN_LIB" "${SIZE%x*}" "${SIZE#*x}" | \
+              ffmpeg -y -nostdin -v error -f rawvideo -pix_fmt gbrpf32le -s "$SIZE" -i - -frames:v 1 -pix_fmt rgb24 "$OUT/tmp/new/f$f.dn.png"
+            if ((w<8)); then
+              mkdir -p "$OUT/tmp/old"
+              ./.build/short --set offset=-4 --size "$SIZE" --fps 30 --scale 2 --shutter-deg 150 --shutter-samples 1 \
+                --stills "$OUT/tmp/old" --at "f$f" --json > "$OUT/tmp/old/f$f.json" 2>> "$OUT/trace.log"
+              ffmpeg -y -nostdin -v error -i "$OUT/tmp/old/f$f.png" -frames:v 1 -pix_fmt gbrpf32le -f rawvideo - | \
+                python3 -IB "$SKILL_DIR/scripts/native.py" filter "$BLOODSHOT_OIDN_LIB" "${SIZE%x*}" "${SIZE#*x}" | \
+                ffmpeg -y -nostdin -v error -f rawvideo -pix_fmt gbrpf32le -s "$SIZE" -i - -frames:v 1 -pix_fmt rgb24 "$OUT/tmp/old/f$f.dn.png"
+              ffmpeg -y -nostdin -v error -i "$OUT/tmp/old/f$f.dn.png" -i "$OUT/tmp/new/f$f.dn.png" \
+                -filter_complex "[0:v]format=gbrp[x];[1:v]format=gbrp[y];[x][y]blend=all_expr='(A*(8-$w)+B*$w)/8',format=rgb24" \
+                -frames:v 1 "$OUT/frames/f$f.png"
+            else
+              mv "$OUT/tmp/new/f$f.dn.png" "$OUT/frames/f$f.png"
+            fi
+            rm -rf "$OUT/tmp"
+            t1=$(python3 -c 'import time; print(time.monotonic())')
+            dt=$(python3 -c "print(f'{$t1-$t0:.2f}')")
+            echo -e "$f\t$dt\t$SIZE" >> "$OUT/timings.tsv"
+            echo "  [shard $SHARD_ID] f$f done in ${dt}s"
+          done
+
+      - name: Upload shard frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard.id }}
+          path: ${{ runner.temp }}/shard-out/
+          retention-days: 7
+
+  assemble:
+    needs: [plan, render-shard]
+    if: success()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system tools, ffmpeg (H.264 viewing copy), dev libs & font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            jq glslc pkg-config rsync curl ca-certificates make unzip fontconfig fonts-noto-core ffmpeg \
+            mesa-vulkan-drivers vulkan-tools libvulkan1 \
+            libwayland-dev libxcb1-dev libxkbcommon-dev \
+            libfontconfig1-dev libharfbuzz-dev libfreetype-dev libfribidi-dev \
+            libicu-dev libglu1-mesa-dev libcairo2-dev libpng-dev libexif-dev zlib1g-dev
+          fc-cache -f
+          if apt-cache show clang-20 >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends clang-20
+            CLANG_BIN=$(command -v clang-20)
+          else
+            sudo apt-get install -y --no-install-recommends clang-19
+            CLANG_BIN=$(command -v clang-19)
+          fi
+          echo "CC=$CLANG_BIN" >> "$GITHUB_ENV"
+          echo "BLOOD_CC=$CLANG_BIN" >> "$GITHUB_ENV"
+
+      - name: Download all rendered shards
+        uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: ${{ runner.temp }}/shards
+          merge-multiple: false
+
+      - name: Restore runtime scripts & toolchain (for sheets / audio mix)
+        env:
+          SKILL_B64_1: ${{ secrets.SKILL_B64_1 }}
+          SKILL_B64_2: ${{ secrets.SKILL_B64_2 }}
+          SKILL_B64_3: ${{ secrets.SKILL_B64_3 }}
+        run: |
+          SKILL_DIR="$RUNNER_TEMP/skill"
+          rm -rf "$SKILL_DIR" && mkdir -p "$SKILL_DIR"
+          printf '%s%s%s' "$SKILL_B64_1" "$SKILL_B64_2" "$SKILL_B64_3" | base64 -d | tar -xzf - -C "$SKILL_DIR"
+          chmod +x "$SKILL_DIR/scripts/"*.sh
+          python3 - <<'PY' "$SKILL_DIR/scripts/checks.py"
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          old = "r'deviceType\\s*=\\s*(?:PHYSICAL_DEVICE_TYPE_)?(?:DISCRETE|INTEGRATED)_GPU'"
+          new = "r'deviceType\\s*=\\s*(?:PHYSICAL_DEVICE_TYPE_)?(?:(?:DISCRETE|INTEGRATED)_GPU|CPU)'"
+          p.write_text(s.replace(old, new, 1) if old in s else s.replace("DISCRETE|INTEGRATED)_GPU", "DISCRETE|INTEGRATED)_GPU|PHYSICAL_DEVICE_TYPE_CPU|CPU", 1))
+          PY
+          echo "SKILL_DIR=$SKILL_DIR" >> "$GITHUB_ENV"
+          echo "VERS_HASH=$(sha256sum "$SKILL_DIR/VERSIONS.json" | awk '{print $1}' | cut -c1-16)" >> "$GITHUB_ENV"
+          echo "ASSETS_HASH=$(echo "${{ inputs.asset_groups }}" | sha256sum | awk '{print $1}' | cut -c1-12)" >> "$GITHUB_ENV"
+
+      - name: Restore cached toolchain & assets (if final mix needed)
+        if: ${{ inputs.mode == 'final-quick' || inputs.mode == 'final-fine' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.3d-what-if-shorts
+          key: 3d-what-if-shorts-linux-x86_64-${{ env.VERS_HASH }}
+
+      - name: Restore cached CC0 assets (if final mix needed)
+        if: ${{ inputs.mode == 'final-quick' || inputs.mode == 'final-fine' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/assets-cache
+          key: 3d-what-if-assets-${{ env.ASSETS_HASH }}
+
+      - name: Assemble sheets or final MP4 + timings summary
+        env:
+          FILM_DIR: ${{ inputs.film_dir }}
+          MODE: ${{ inputs.mode }}
+          SIZE: ${{ needs.plan.outputs.size }}
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/final-out"
+          mkdir -p "$OUT/frames"
+          : > "$OUT/timings.tsv"
+          for d in "$RUNNER_TEMP"/shards/shard-*; do
+            [ -d "$d/frames" ] && cp -f "$d/frames/"*.png "$OUT/frames/"
+            [ -f "$d/timings.tsv" ] && cat "$d/timings.tsv" >> "$OUT/timings.tsv"
+          done
+          sort -n -o "$OUT/timings.tsv" "$OUT/timings.tsv"
+          echo "=== TIMINGS SUMMARY ($SIZE) ==="
+          awk -F'\t' '{s+=$2; n++; if($2>m)m=$2} END {if(n>0) printf "%d frames | mean %.2fs/frame | max %.2fs/frame | 1290f @ 1 runner: %.1f min | @ 20 runners: %.1f min\n", n, s/n, m, 1290*s/n/60, 1290*s/n/60/20}' "$OUT/timings.tsv" | tee "$OUT/estimate.txt"
+          cat "$OUT/timings.tsv"
+          # Build numbered contact sheet grid for quick inspection (system ffmpeg has drawtext/tile)
+          if [ "$MODE" = "near" ] || [ "$MODE" = "look-quick" ]; then
+            python3 - <<'PY' "$OUT"
+          import math, pathlib, subprocess, sys
+          out = pathlib.Path(sys.argv[1])
+          frames = sorted((out / "frames").glob("f*.png"), key=lambda p: int(p.stem[1:]))
+          cols = 4
+          per_sheet = 16
+          for si in range(0, len(frames), per_sheet):
+              chunk = frames[si:si+per_sheet]
+              rows = math.ceil(len(chunk) / cols)
+              sheet_path = out / f"sheet-{si//per_sheet + 1:02d}.jpg"
+              inputs = []
+              filters = []
+              for idx, fp in enumerate(chunk):
+                  inputs += ["-i", str(fp)]
+                  lbl = fp.stem
+                  filters.append(
+                      f"[{idx}:v]scale=270:480,drawbox=x=0:y=0:w=74:h=26:color=black@0.72:t=fill,"
+                      f"drawtext=text='{lbl}':x=6:y=5:fontsize=16:fontcolor=white[v{idx}]"
+                  )
+              # Pad remaining slots with black if incomplete row
+              total_slots = rows * cols
+              for idx in range(len(chunk), total_slots):
+                  filters.append(f"color=c=black:s=270x480:d=1[v{idx}]")
+              layout = "|".join(f"{(i%cols)*270}_{(i//cols)*480}" for i in range(total_slots))
+              vtags = "".join(f"[v{i}]" for i in range(total_slots))
+              fc = ";".join(filters) + f";{vtags}xstack=inputs={total_slots}:layout={layout}[out]"
+              subprocess.run(["ffmpeg", "-y", "-nostdin", "-v", "error", *inputs, "-filter_complex", fc, "-map", "[out]", "-frames:v", "1", "-q:v", "3", str(sheet_path)], check=True)
+              print(f"Wrote {sheet_path.name} ({len(chunk)} frames)")
+          PY
+          else
+            # Final assembly: build stereo 48 kHz mix via build.sh, sequence 000000.png.., encode H.264 viewing copy!
+            FILM_ABS="$GITHUB_WORKSPACE/$FILM_DIR"
+            mkdir -p "$FILM_ABS/assets"
+            cp -r "$RUNNER_TEMP/assets-cache/." "$FILM_ABS/assets/"
+            LD_LIBRARY_PATH="$HOME/.3d-what-if-shorts/ffmpeg/lib" \
+              "$HOME/.3d-what-if-shorts/ffmpeg/bin/ffmpeg" -y -nostdin -v error \
+              -i "$FILM_ABS/voice.mp3" -ac 1 -ar 48000 -c:a pcm_s16le "$FILM_ABS/voice.wav"
+            "$SKILL_DIR/scripts/build.sh" "$FILM_ABS"
+            cp -f "$FILM_ABS/.build/levels.txt" "$OUT/" 2>/dev/null || true
+            cp -f "$FILM_ABS/.build/motion.txt" "$OUT/" 2>/dev/null || true
+            mkdir -p "$OUT/seq"
+            n=$(jq -er '.frames' "$FILM_ABS/film.json")
+            for ((i=0; i<n; i++)); do
+              printf -v dst '%s/seq/%06d.png' "$OUT" "$i"
+              ln -sf "$OUT/frames/f$i.png" "$dst"
+            done
+            ffmpeg -y -nostdin -v error -framerate 30 -i "$OUT/seq/%06d.png" -i "$FILM_ABS/.build/mix.wav" \
+              -vf 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' \
+              -c:v libx264 -preset fast -crf 16 -colorspace bt709 -color_trc bt709 -color_primaries bt709 \
+              -c:a aac -b:a 256k -ar 48000 -movflags +faststart "$OUT/short.mp4"
+            ffprobe -v error -show_streams -of json "$OUT/short.mp4" | jq -e --argjson n "$n" --arg size "$SIZE" '
+              (.streams[0]|([.width,.height]|join("x"))==$size and .r_frame_rate=="30/1" and (.nb_frames|tonumber)==$n) and
+              (.streams[1]|.sample_rate=="48000" and .channels==2)' >/dev/null
+            ffmpeg -nostdin -v error -xerror -i "$OUT/short.mp4" -map 0:v -map 0:a -f null -
+            rm -rf "$OUT/seq" "$OUT/frames"
+            ls -lh "$OUT/short.mp4"
+          fi
+
+      - name: Upload assembled result
+        uses: actions/upload-artifact@v4
+        with:
+          name: parallel-${{ inputs.mode }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/final-out/
+          retention-days: 14
