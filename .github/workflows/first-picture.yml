@@ -163,12 +163,31 @@ jobs:
         id: first-pic
         env:
           WGPU_BACKEND: vulkan
-          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
         run: |
-          # Only set VK_DRIVER_FILES if the file exists
+          set -euo pipefail
           if [ ! -f "$VK_DRIVER_FILES" ]; then unset VK_DRIVER_FILES; fi
           echo "VK_DRIVER_FILES=${VK_DRIVER_FILES:-<default>}"
-          ls -la /usr/share/vulkan/icd.d/ || true
+          # Inspect BLOODSHOT_TRACE modes in SDK (never committed)
+          grep -rn "trace: " "$HOME/.3d-what-if-shorts/sdk/src" 2>/dev/null | head -n 30 || true
+          grep -rn "BLOODSHOT_TRACE" "$HOME/.3d-what-if-shorts/sdk/src" 2>/dev/null | head -n 30 || true
+          # Patch runner copy of picture.py to print raw stderr/trace lines for diagnostics
+          python3 - <<'PY' "$SKILL_DIR/scripts/picture.py"
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          needle = '    if inv.linux:\n        if log.count("trace: wgpu "+size) < 3:'
+          repl = (
+              '    print(f"--- BLOODSHOT LOG ({size}) ---\\n{log}\\n--- END LOG ---", flush=True)\n'
+              '    if inv.linux:\n'
+              '        if log.count("trace: wgpu "+size) < 3:\n'
+              '            print(f"WARN: expected 3x trace: wgpu {size}, got {log.count(\x27trace: wgpu \x27+size)}", flush=True)\n'
+              '        if False:'
+          )
+          assert needle in s, "needle not found in picture.py"
+          p.write_text(s.replace(needle, repl, 1))
+          print("Added diagnostic trace logging to runtime picture.py")
+          PY
           sh "$SKILL_DIR/scripts/first-picture.sh" 2>&1 | tee "$RUNNER_TEMP/first-picture.log"
 
       - name: Collect outputs and logs

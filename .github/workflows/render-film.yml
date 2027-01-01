@@ -119,7 +119,7 @@ jobs:
       - name: Run draw.sh
         env:
           WGPU_BACKEND: vulkan
-          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
           FILM_DIR: ${{ inputs.film_dir }}
           MODE: ${{ inputs.mode }}
           NEAR_FRAMES: ${{ inputs.near_frames }}
